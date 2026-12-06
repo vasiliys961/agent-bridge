@@ -33,3 +33,16 @@ test('one transport rejects host thread changes and recovery requires the origin
  const changed=await one.tool('bridge_status',{},'chat-b');assert.equal(changed.value.code,'SESSION_HOST');
  await one.close();const stolen=await two.tool('bridge_resume_session',original.value.recovery);assert.equal(stolen.value.code,'SESSION_HOST');
 });
+
+test('existing MCP consultation tools collect a correlated native-history reply and retain it after reconnect',async t=>{
+ const {Consultations}=await import('../src/consultations.ts');const dir=mkdtempSync(join(tmpdir(),'bridge-mcp-return-')),root=join(dir,'project');mkdirSync(root);const b=new Bridge(join(dir,'state')),owner=b.authenticate(readFileSync(join(b.dir,'owner.token'),'utf8')),installed=installCodex(b,owner,root),api=new Consultations(b);
+ api.configure(owner,installed.projectId,{categories:['architecture']});api.bind(owner,installed.projectId,{agent:'chatgpt',kind:'host-tools',label:'Synthetic GPT',threadId:'gpt'});
+ const client=mcpClient(b.dir,installed.tokenFile,installed.projectId,'origin'),clients=[client];t.after(async()=>{for(const c of clients)await c.close();b.close();rmSync(dir,{recursive:true,force:true});});
+ const session=await client.tool('bridge_session');const request=await client.tool('bridge_consult',{message:'Ask for a safe opinion'});assert.equal(request.error,false);const id=request.value.id;
+ const plan=await client.tool('bridge_dispatch_consultation',{consultationId:id});assert.equal(plan.value.collect.arguments.turnLimit,10);
+ await client.tool('bridge_confirm_dispatch',{consultationId:id,evidence:'Synthetic host accepted once'});
+ const observation={thread:{id:'gpt'},turns:[{id:'turn',status:'completed',completedAt:Date.now()/1000+1,items:[{id:'answer',type:'agentMessage',text:JSON.stringify({bridge_reply_to:id,answer:'Keep correlation and return here.'})}]}]};
+ const received=await client.tool('bridge_receive_consultation',{consultationId:id,observation});assert.equal(received.error,false);assert.equal(received.value.state,'COMPLETED');
+ await client.close();const restored=mcpClient(b.dir,installed.tokenFile,installed.projectId,'origin');clients.push(restored);assert.equal((await restored.tool('bridge_resume_session',session.value.recovery)).error,false);
+ const stored=await restored.tool('bridge_consultation',{consultationId:id});assert.equal(stored.value.reply,'Keep correlation and return here.');assert.equal((await restored.tool('bridge_dispatch_consultation',{consultationId:id})).value.code,'CONSULTATION_STATE');assert.equal(b.status(owner).attempts.length,0);
+});

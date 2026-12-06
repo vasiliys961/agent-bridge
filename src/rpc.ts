@@ -13,7 +13,7 @@ export async function rpc(b:Bridge,p:Principal,method:string,raw:unknown={},sign
   case 'consultation.bind':return new Consultations(b).bind(p,project(),v);
   case 'consultation.create':return new Consultations(b).create(p,project(),v);
   case 'consultation.begin':return new Consultations(b).begin(p,project(),str(v.consultationId,'consultationId',100));
-  case 'consultation.get':return new Consultations(b).get(p,project(),str(v.consultationId,'consultationId',100));
+  case 'consultation.get':return new Consultations(b).status(p,project(),str(v.consultationId,'consultationId',100));
   case 'consultation.receipt':return new Consultations(b).receipt(p,project(),str(v.consultationId,'consultationId',100),v);
   case 'consultation.reply':return new Consultations(b).reply(p,project(),str(v.consultationId,'consultationId',100),v);
   case 'project.context':return projectContext(b,p,project(),v.files);

@@ -40,6 +40,7 @@ function renderTasks(){
   const card=el('article',undefined,'task-card');card.dataset.taskId=task.id;
   const header=el('div',undefined,'task-header'),title=el('div');title.append(el('h3',task.title));const badge=el('span',stateNames[task.state]??task.state,'state');if(task.state==='completed')badge.classList.add('success');if(task.state==='uncertain')badge.classList.add('warning');header.append(title,badge);card.append(header);
   card.append(el('p',(profileNames[task.profile]??task.profile)+(task.execution==='session'?' · родная сессия Codex · ':' · тестовый адаптер · ')+task.reason,'route'));if(task.context)card.append(el('p',task.context,'context'));
+  if(task.execution==='session'&&task.originPrincipal==='owner'&&['proposed','queued'].includes(task.state))card.append(el('p','Поручение сохранено в диспетчерской. Автоматическая отправка в родной чат пока не подключена.','context'));
   const result=state.results.get(task.id);if(result){const r=el('div',undefined,'result');r.append(el('div','РЕЗУЛЬТАТ · '+result.actualBackend+(result.simulation?' · тестовый адаптер':' · расход родного чата не измерен Bridge'),'result-label'),el('pre',typeof result.value==='string'?result.value:JSON.stringify(result.value,null,2)));card.append(r);}
   const actions=el('div',undefined,'task-actions'),params={projectId:state.projectId,taskId:task.id};
   const invoke=async(method,extra={})=>{await call(method,{...params,...extra});await refresh();};

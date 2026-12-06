@@ -51,3 +51,23 @@ test('project context is separately scoped, bounded, source-only and cannot foll
  for(const name of ['.env','.codex/config.toml','../outside.md'])assert.throws(()=>projectContext(f.b,f.actor,f.p.id,[name]),code('CONTEXT_PATH'));
  writeFileSync(join(f.root,'README.md'),'x'.repeat(32001));assert.throws(()=>projectContext(f.b,f.actor,f.p.id,['README.md']),code('CONTEXT_SIZE'));
 });
+function observedReply(threadId:string,id:string,answer:string,createdAt:number){
+ return {thread:{id:threadId,preview:'Preview is not an answer'},page:{hasMore:false},turns:[{id:'native-turn',status:'completed',error:null,completedAt:createdAt/1000+1,items:[{type:'agentMessage',id:'native-answer',text:JSON.stringify({bridge_reply_to:id,answer}).replace('bridge_reply_to','bridge\\_reply\\_to')}]}]};
+}
+function waiting(f:ReturnType<typeof fixture>){f.c.configure(f.owner,f.p.id,{categories:['architecture']});f.c.bind(f.owner,f.p.id,{agent:'chatgpt',kind:'host-tools',label:'Synthetic GPT',threadId:'gpt'});const r=f.c.create(f.actor,f.p.id,{message:'Consult safely'});f.c.begin(f.actor,f.p.id,r.id);f.c.receipt(f.actor,f.p.id,r.id,{evidence:'Synthetic host receipt, no real model'});return r;}
+test('collection finds an older correlated assistant reply with Markdown-escaped JSON despite later user activity',t=>{
+ const f=fixture(t),r=waiting(f),history=observedReply('gpt',r.id,'Use exact correlation, not the last message.',r.createdAt);
+ history.turns.unshift({id:'newer-owner-turn',status:'completed',error:null,completedAt:r.createdAt/1000+2,items:[{type:'userMessage',id:'user',text:'An unrelated newer message'}]});
+ const result=f.c.reply(f.actor,f.p.id,r.id,{observation:{content:[{type:'text',text:JSON.stringify(history)}]}});assert.equal(result.state,'COMPLETED');assert.equal(result.answer,'Use exact correlation, not the last message.');
+ assert.match(String(result.evidence),/native-answer/);assert.equal(f.b.status(f.owner).attempts.length,0);
+ const duplicate=f.c.reply(f.actor,f.p.id,r.id,{observation:history});assert.equal(duplicate.duplicate,true);
+ assert.throws(()=>f.c.reply(f.actor,f.p.id,r.id,{observation:observedReply('gpt',r.id,'Replaced answer',r.createdAt)}),code('CONSULTATION_REPLY'));
+});
+test('echoed user JSON, pending turns and old results never complete a consultation or trigger resend',t=>{
+ const f=fixture(t),r=waiting(f),h=observedReply('gpt',r.id,'Do not accept this',r.createdAt);
+ h.turns[0].items[0].type='userMessage';const echoed=f.c.reply(f.actor,f.p.id,r.id,{observation:h});assert.equal(echoed.state,'WAITING');assert.equal(echoed.matched,false);assert.equal(echoed.resend,false);
+ h.turns[0].items[0].type='agentMessage';h.turns[0].status='inProgress';assert.equal(f.c.reply(f.actor,f.p.id,r.id,{observation:h}).state,'WAITING');
+ h.turns[0].status='completed';h.turns[0].completedAt=r.createdAt/1000-1;assert.equal(f.c.reply(f.actor,f.p.id,r.id,{observation:h}).state,'WAITING');
+ assert.throws(()=>f.c.reply(f.actor,f.p.id,r.id,{observation:observedReply('another-thread',r.id,'Wrong source',r.createdAt)}),code('CONSULTATION_REPLY'));
+ assert.throws(()=>f.c.begin(f.actor,f.p.id,r.id),code('CONSULTATION_STATE'));assert.equal(f.c.status(f.actor,f.p.id,r.id).collect?.arguments.turnLimit,10);
+});
