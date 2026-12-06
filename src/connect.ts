@@ -13,6 +13,17 @@ export function codexBinary(){
  const found=[path,'/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex','/Applications/Codex.app/Contents/Resources/codex','/opt/homebrew/bin/codex','/usr/local/bin/codex'].find(x=>x&&existsSync(x));
  invariant(found,'CODEX_MISSING','Не найден установленный Codex CLI');return found;
 }
+function toml(value:unknown):string{
+ if(Array.isArray(value))return '['+value.map(toml).join(',')+']';
+ if(value!==null&&typeof value==='object')return '{'+Object.entries(value).map(([key,v])=>JSON.stringify(key)+' = '+toml(v)).join(',')+'}';
+ return JSON.stringify(value);
+}
+export function nativeLaunch(connected:ReturnType<typeof installCodex>,name:string,root:string){
+ // CLI overrides take precedence over an old per-project MCP/model block.
+ // Override only our named server; leave unrelated MCP servers intact.
+ const settings={model:'gpt-6.2-sol',model_reasoning_effort:connected.clientProfile.replace('codex-',''),model_provider:'openai',forced_login_method:'chatgpt','mcp_servers.agent_bridge':{command:connected.command,args:connected.args,required:true,startup_timeout_sec:20,tool_timeout_sec:60}};
+ return [codexBinary(),'--no-daemon','--profile',name,...Object.entries(settings).flatMap(([key,value])=>['-c',key+'='+toml(value)]),'-C',root];
+}
 
 export function installCodex(b:Bridge,owner:Principal,rootInput:string,projectId?:string,options:{profile?:string;rotate?:boolean;localConfig?:boolean;reason?:string}={}){
  invariant(owner.owner,'OWNER_REQUIRED','Подключение настраивает владелец');
