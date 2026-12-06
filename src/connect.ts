@@ -1,0 +1,42 @@
+import {existsSync,readFileSync,writeFileSync,realpathSync,mkdirSync,lstatSync} from 'node:fs';
+import {dirname,join,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {homedir} from 'node:os';
+import {Bridge} from './core.ts';
+import {invariant} from './domain.ts';
+import type {Principal} from './domain.ts';
+import {digest,privateDir,privateFile} from './security.ts';
+
+export function installCodex(b:Bridge,owner:Principal,rootInput:string,projectId?:string){
+ invariant(owner.owner,'OWNER_REQUIRED','Подключение настраивает владелец');
+ const root=realpathSync(rootInput);const project=projectId?b.project(owner,projectId):b.listProjects(owner).find(p=>p.root===root)??b.registerProject(owner,{name:'Agent Bridge',root});
+ const dot=join(root,'.codex');mkdirSync(dot,{recursive:true,mode:0o700});
+ const config=join(dot,'config.toml'),previous=existsSync(config)?readFileSync(config,'utf8'):'';
+ const start='# BEGIN Agent Bridge local MCP',end='# END Agent Bridge local MCP';
+ let preserved=previous;
+ if(previous.includes(start)){const a=previous.indexOf(start),z=previous.indexOf(end,a);invariant(z>=0&&previous.indexOf(start,a+1)<0,'CONFIG','Нужно вручную проверить конфликтующий блок Agent Bridge');preserved=previous.slice(0,a)+previous.slice(z+end.length);}
+ invariant(!/^\s*\[mcp_servers\.agent_bridge(?:\]|\.)/m.test(preserved),'CONFIG','В проекте уже есть другая конфигурация agent_bridge; она не перезаписана');
+ const clients=privateDir(join(b.dir,'clients')),keyId='codex-'+digest(root).slice(0,16),metadata=join(clients,keyId+'.json'),tokenFile=join(clients,keyId+'.token');
+ // Rotate only the credential owned by this exact installation; never edit global Codex config.
+ if(existsSync(metadata)){const old=JSON.parse(readFileSync(metadata,'utf8'));if(typeof old.actorId==='string')b.revokeActor(owner,old.actorId);}
+ const issued=b.issueActor(owner,{agent:'codex',projects:[project.id],scopes:['submit','execute','memory','receive']});writeFileSync(privateFile(tokenFile),issued.token);
+ const cli=resolve(dirname(fileURLToPath(import.meta.url)),'cli.ts');
+ const args=[cli,'mcp','--state-dir',b.dir,'--token-file',tokenFile,'--project',project.id];
+ const block=`${start}\n[mcp_servers.agent_bridge]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify(args)}\nstartup_timeout_sec = 20\ntool_timeout_sec = 60\nrequired = true\n${end}\n`;
+ writeFileSync(privateFile(config),preserved.trimEnd()+'\n\n'+block);
+ writeFileSync(privateFile(metadata),JSON.stringify({actorId:issued.principal.id,projectId:project.id,tokenFile,root,command:process.execPath,args}));
+ const ignore=join(root,'.gitignore'),oldIgnore=existsSync(ignore)?readFileSync(ignore,'utf8'):'';
+ if(!oldIgnore.split('\n').includes('.codex/config.toml'))writeFileSync(ignore,oldIgnore.trimEnd()+'\n.codex/config.toml\n.codex/agent-bridge.json\n');
+ writeFileSync(privateFile(join(dot,'agent-bridge.json')),JSON.stringify({projectId:project.id,stateDir:b.dir,config,tokenFile}));
+ return {projectId:project.id,config,stateDir:b.dir,command:process.execPath,args,metadata,tokenFile};
+}
+
+export function writeCodexProfile(connected:ReturnType<typeof installCodex>,options:{directory?:string;name?:string}={}){
+ const name=options.name??'agent-bridge';invariant(/^[a-z][a-z0-9-]{0,50}$/.test(name),'PROFILE','Некорректное имя профиля');
+ const directory=resolve(options.directory??process.env.CODEX_HOME??join(homedir(),'.codex'));
+ if(!existsSync(directory))privateDir(directory);else invariant(lstatSync(directory).isDirectory()&&!lstatSync(directory).isSymbolicLink(),'PROFILE_DIRECTORY','Недопустимый каталог конфигурации');
+ const path=join(directory,name+'.config.toml'),marker='# Managed Agent Bridge native-chat profile';
+ if(existsSync(path))invariant(readFileSync(path,'utf8').startsWith(marker),'PROFILE_EXISTS','Профиль уже существует и не принадлежит Bridge; он не перезаписан');
+ const body=`${marker}\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\nmodel_provider = "openai"\nforced_login_method = "chatgpt"\n[mcp_servers.agent_bridge]\ncommand = ${JSON.stringify(connected.command)}\nargs = ${JSON.stringify(connected.args)}\nstartup_timeout_sec = 20\ntool_timeout_sec = 60\nrequired = true\n`;
+ writeFileSync(privateFile(path),body);return {name,path,launch:['codex','--profile',name,'-C',JSON.parse(readFileSync(connected.metadata,'utf8')).root]};
+}

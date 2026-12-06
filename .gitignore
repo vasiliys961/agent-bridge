@@ -1,0 +1,12 @@
+node_modules/
+coverage/
+.DS_Store
+*.sqlite*
+*.token
+.env
+.env.*
+.bridge/
+artifacts/
+playwright-report/
+.codex/config.toml
+.codex/agent-bridge.json
