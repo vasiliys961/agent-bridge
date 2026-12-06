@@ -12,7 +12,7 @@ export function installDesktop(stateDir:string,desktop=join(homedir(),'Desktop')
  invariant(process.platform==='darwin','PLATFORM','Ярлык предназначен для macOS');
  const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),cli=join(root,'src/cli.ts'),command=[process.execPath,cli,'--state-dir',stateDir].map(shellQuote).join(' ');
  const app=join(desktop,'Agent Bridge.app'),marker=join(app,'Contents/Resources/agent-bridge-managed.json');
- if(existsSync(app)){invariant(existsSync(marker)&&JSON.parse(readFileSync(marker,'utf8')).managed==='agent-bridge','DESKTOP_EXISTS','На рабочем столе уже есть чужой Agent Bridge.app');renameSync(app,app+'.previous-'+Date.now());}
+ if(existsSync(app)){invariant(existsSync(marker)&&JSON.parse(readFileSync(marker,'utf8')).managed==='agent-bridge','DESKTOP_EXISTS','На рабочем столе уже есть чужой Agent Bridge.app');renameSync(app,join(privateDir(join(stateDir,'launcher-backups')),'Agent Bridge-'+Date.now()+'.app'));}
  const temp=mkdtempSync(join(tmpdir(),'bridge-launcher-'));
  try{
   const source=readFileSync(new URL('../packaging/AgentBridge.applescript',import.meta.url),'utf8').replace('__BRIDGE_COMMAND__',appleString(command));writeFileSync(join(temp,'launcher.applescript'),source,{mode:0o600});mkdirSync(desktop,{recursive:true});execFileSync('/usr/bin/osacompile',['-o',app,join(temp,'launcher.applescript')],{timeout:20000});
