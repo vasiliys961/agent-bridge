@@ -10,6 +10,8 @@ Local, permission-controlled coordination for independent development agents. **
 
 Per-chat identities, private reconnect capabilities, exact executor grants, scoped memory/context reads and verified GitHub publication provenance address the independent review. Owner-preauthorized read-only consultations accept natural requests and produce a bounded native-host dispatch plan. Actual delivery requires the corresponding native host tools; local stdio alone cannot reach cloud chats. The full Codex ↔ ChatGPT ↔ Avdey automatic cycle remains unverified. See the [integration review and capability matrix](docs/NATIVE-INTEGRATION-REVIEW.md).
 
+The [message-delivery check](docs/MESSAGE-DELIVERY-ACCEPTANCE.md) records the recovered ChatGPT answer, remaining native-history timeouts and the observed lack of Dot access to the connected Mac. This is a reliability fix, with no additional MCP tools or autonomous worker.
+
 ## Daily use on Mac
 
 Install the menu once with `npm run bridge -- install-desktop`. Open **Agent Bridge.app** on the Desktop to choose **Открыть Codex Desktop** and a project, manage the optional control room, or stop tasks. Autostart is prepared but disabled. [Краткая инструкция на русском](README-RU.md).

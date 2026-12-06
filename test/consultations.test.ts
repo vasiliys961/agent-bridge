@@ -65,6 +65,7 @@ test('collection finds an older correlated assistant reply with Markdown-escaped
 });
 test('echoed user JSON, pending turns and old results never complete a consultation or trigger resend',t=>{
  const f=fixture(t),r=waiting(f),h=observedReply('gpt',r.id,'Do not accept this',r.createdAt);
+ const timeout=f.c.reply(f.actor,f.p.id,r.id,{observation:{isError:true,content:[{type:'text',text:'ChatGPT conversation load timed out'}]}});assert.equal(timeout.state,'WAITING');assert.equal(timeout.resend,false);
  h.turns[0].items[0].type='userMessage';const echoed=f.c.reply(f.actor,f.p.id,r.id,{observation:h});assert.equal(echoed.state,'WAITING');assert.equal(echoed.matched,false);assert.equal(echoed.resend,false);
  h.turns[0].items[0].type='agentMessage';h.turns[0].status='inProgress';assert.equal(f.c.reply(f.actor,f.p.id,r.id,{observation:h}).state,'WAITING');
  h.turns[0].status='completed';h.turns[0].completedAt=r.createdAt/1000-1;assert.equal(f.c.reply(f.actor,f.p.id,r.id,{observation:h}).state,'WAITING');

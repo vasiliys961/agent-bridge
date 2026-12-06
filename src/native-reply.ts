@@ -5,6 +5,7 @@ import {canonical,digest} from './security.ts';
 export function nativeReply(raw:unknown,expected:{id:string;threadId?:string;createdAt:number}){
  invariant(Buffer.byteLength(canonical(raw))<=256*1024,'CONSULTATION_HISTORY','История превышает предел проверки');
  let history=object(raw);
+ if(history.isError===true)return null; // A failed read leaves delivery pending; it never authorizes resend.
  if(Array.isArray(history.content)){
   invariant(!history.isError&&history.content.length===1&&history.content[0]?.type==='text','CONSULTATION_HISTORY','Нет подтверждённого чтения истории');
   try{history=object(JSON.parse(history.content[0].text));}catch{invariant(false,'CONSULTATION_HISTORY','Некорректная история родного чата');}
