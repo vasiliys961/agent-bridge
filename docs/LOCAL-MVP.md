@@ -1,6 +1,6 @@
 # Local MVP: practical guide
 
-Version 0.3 adds verified native Codex execution through MCP. Native conversations are the main interface; this guide also describes the optional test/control UI. Start with [NATIVE-CHATS.md](NATIVE-CHATS.md) for the real Codex path.
+Version 0.4 adds daily-use controls and owner-reviewed text reports on top of verified native Codex MCP. See [the Russian guide](QUICKSTART-RU.md). Native conversations are the main interface; this guide also describes the optional test/control UI. Start with [NATIVE-CHATS.md](NATIVE-CHATS.md) for the real Codex path.
 
 ## What works now
 
@@ -21,7 +21,7 @@ Version 0.3 adds verified native Codex execution through MCP. Native conversatio
 | Limits | Atomic reservations, UTC daily/project/global limits, attempts and parallelism |
 | Relay / native providers | No Relay or autonomous provider launcher; real Codex MCP caller-session path verified separately |
 
-Bridge never invokes an additional model, interprets task prose as shell, runs project scripts, merges code or deploys changes. A real caller may compute **sum**, **sort** and **echo** in its existing native chat. Echo can carry hostile text as data; it does not grant authority. Caller-session expenditure is not measured by Bridge and is not reported as zero.
+Bridge never invokes an additional model, interprets task prose as shell, runs project scripts, merges code or deploys changes. A real caller may return **sum**, **sort**, **echo** or an owner-reviewed **report** in its existing native chat. Echo can carry hostile text as data; it does not grant authority. Caller-session expenditure is not measured by Bridge and is not reported as zero.
 
 ## First five minutes
 
@@ -40,7 +40,7 @@ The maximum/economy/recommendation presets affect the selected profile. Recommen
 
 After a known result, **Передать задачу…** creates a new proposal for the selected participant. Project, initiating session, root task and context remain attached. A new grant is required. The parent is marked handed off; the number of hops is bounded. An unknown in-flight outcome cannot be handed to a replacement executor.
 
-The **Лимиты и доступ** screen changes project limits and issues a least-privilege participant key. The default day is UTC. Numeric cost/reservation accounting is tested without real expenditure; initial mock quotes and real provider expenditure are zero. Unknown model expenditure is never inferred to be zero. Global caps can be configured through the owner RPC API.
+The **Лимиты и доступ** screen changes project limits and issues a least-privilege participant key. The default day is UTC. Numeric cost/reservation accounting is tested without real expenditure; initial mock quotes are zero and no provider API is enabled. Unknown model expenditure is never inferred to be zero. Global caps can be configured through the owner RPC API.
 
 The **Журнал** contains state transitions and their identifiers, not credentials or prompts. Detailed task context stays in the private project snapshot store.
 
@@ -76,6 +76,6 @@ Approved grants are bound to a snapshot hash, project, revision, profile, expiry
 
 If a launch may have occurred, lease expiry produces **UNKNOWN**, never a blind retry. A cancellation request is distinct from confirmed termination. The mock runner cooperatively confirms its own termination. A real provider adapter will need verifiable cancellation and an actual sandbox; worktrees alone are not an isolation boundary.
 
-When reviewing an UNKNOWN attempt, the owner can record evidence and its accounted cost. This is a manual reconciliation entry, not an automatic proof that an external process stopped. No external executor is enabled in this release.
+When reviewing an UNKNOWN attempt, the owner can record evidence and its accounted cost. This is a manual reconciliation entry, not an automatic proof that an external process stopped. No autonomous external executor is enabled in this release.
 
 The implementation follows the local subset of the [unified RFC](https://github.com/vasiliys961/agent-bridge/issues/3#issuecomment-7454041335) and [ChatGPT's review](https://github.com/vasiliys961/agent-bridge/issues/3#issuecomment-7454270911). Autonomous provider launchers, cloud Relay, encrypted remote storage, consensus execution and durable reconnection to native chats remain future work requiring separate verification and authorization. See [the verified native Codex/GitHub path](NATIVE-CHATS.md).

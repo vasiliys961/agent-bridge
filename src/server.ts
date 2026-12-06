@@ -4,11 +4,14 @@ import {readFileSync} from 'node:fs';
 import {Bridge} from './core.ts';
 import {BridgeError,invariant,object,str} from './domain.ts';
 import {rpc} from './rpc.ts';
+import {secret,sign} from './security.ts';
+import {join} from 'node:path';
 const assets:Record<string,[string,string]>={'/':['../web/index.html','text/html; charset=utf-8'],'/app.js':['../web/app.js','text/javascript; charset=utf-8'],'/style.css':['../web/style.css','text/css; charset=utf-8']};
 function json(res:ServerResponse,status:number,value:unknown){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));}
 async function body(req:IncomingMessage):Promise<unknown>{const parts:Buffer[]=[];let size=0;for await(const part of req){const buf=Buffer.from(part);size+=buf.length;invariant(size<=128*1024,'BODY_LIMIT','Запрос слишком большой',413);parts.push(buf);}try{return JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{throw new BridgeError('JSON','Некорректный JSON');}}
 export async function startServer(bridge:Bridge,options:{port?:number;durationSeconds?:number}={}){
  const controller=new AbortController(),pending=new Set<Promise<void>>();
+ const instance=secret();
  const server=createServer((req,res)=>{
   const work=(async()=>{
    res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -16,6 +19,7 @@ export async function startServer(bridge:Bridge,options:{port?:number;durationSe
    const host=`127.0.0.1:${address.port}`,origin=`http://${host}`;
    invariant(req.headers.host===host,'HOST','Недопустимый Host',403);
    if(req.headers.origin)invariant(req.headers.origin===origin,'ORIGIN','Запрос с другого сайта запрещён',403);
+   if(req.method==='GET'&&req.url?.startsWith('/api/identity?')){const challenge=new URL(req.url,origin).searchParams.get('challenge');invariant(challenge&&/^[a-f0-9]{64}$/.test(challenge),'CHALLENGE','Неверный challenge');json(res,200,{instance,proof:sign(readFileSync(join(bridge.dir,'owner.token'),'utf8'),{instance,challenge})});return;}
    if(req.method==='GET'&&req.url&&Object.hasOwn(assets,req.url)){const [path,type]=assets[req.url];res.writeHead(200,{'Content-Type':type});res.end(readFileSync(new URL(path,import.meta.url)));return;}
    invariant(req.method==='POST'&&req.url==='/api/rpc','NOT_FOUND','Маршрут не найден',404);
    const p=bridge.authenticate(req.headers.authorization?.replace(/^Bearer /,''));
@@ -32,5 +36,5 @@ export async function startServer(bridge:Bridge,options:{port?:number;durationSe
  let closing:Promise<void>|undefined;let timer:NodeJS.Timeout|undefined;
  const close=()=>closing??=(async()=>{clearTimeout(timer);controller.abort();server.closeIdleConnections();const drained=new Promise<void>(r=>server.close(()=>r()));const force=setTimeout(()=>server.closeAllConnections(),200);await drained;clearTimeout(force);await Promise.allSettled([...pending]);})();
  if(options.durationSeconds!==undefined)timer=setTimeout(()=>void close(),options.durationSeconds*1000);
- return {server,url:`http://127.0.0.1:${address.port}`,close};
+ return {server,url:`http://127.0.0.1:${address.port}`,instance,close};
 }

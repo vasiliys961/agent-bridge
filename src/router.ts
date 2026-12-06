@@ -1,4 +1,4 @@
-import {defaultPolicy,invariant,int,object,strings} from './domain.ts';
+import {defaultPolicy,invariant,int,object,strings,modes} from './domain.ts';
 import type {Capability,Policy,Profile,TaskSpec} from './domain.ts';
 export const profiles:Profile[]=[
  {id:'codex-medium',agent:'codex',model:'gpt-6.2-sol',effort:'medium',role:'developer',externalPaid:false,rank:1},
@@ -27,4 +27,15 @@ export function route(input:Pick<TaskSpec,'mode'|'kind'|'complexity'>&{profile?:
  const p=profile(id);invariant(!p.externalPaid,'PAID_DISABLED','Платные адаптеры отключены',403);invariant(policy.allowedProfiles.includes(id),'FORBIDDEN_PROFILE','Профиль запрещён политикой проекта',403);
  const cap=caps.find(c=>c.profile===id&&safeBackend(c.backend));
  return {profile:p,reason,available:!!cap,backend:cap?.backend??null,estimateMicros:cap?.estimateMicros??null};
+}
+
+export function recommendRoute(input:Pick<TaskSpec,'mode'|'kind'|'complexity'>&{profile?:string},policy:Policy){
+ invariant(modes.includes(input.mode)&&['code','research','coordinate'].includes(input.kind)&&['routine','complex','hard'].includes(input.complexity),'ROUTE_INPUT','Некорректный режим, тип или сложность');
+ const selected=route(input,policy);
+ return {...selected,available:undefined,backend:undefined,estimateMicros:null,
+  connection:selected.profile.agent==='codex'?'local MCP; caller-session execution':'native participant must be connected explicitly',
+  benefit:selected.profile.id==='codex-medium'?'Основной исполнитель; умеренный расход лимита подписки.':selected.profile.id==='codex-high'?'Больше рассуждений для сложной задачи; расход лимита может вырасти.':selected.profile.id==='codex-xhigh'?'Разбор наиболее сложных зависимостей; повышенный расход лимита.':selected.profile.agent==='chatgpt'?'Исследования, архитектура и независимая экспертиза.':selected.profile.agent==='dot'?'Координация участников и состояния задач.':'Резервный исполнитель; не запускать параллельно при неизвестном исходе предыдущей попытки.',
+  money:'Стоимость родных подписок Bridge не измеряет. Дополнительные API отключены.',
+  action:input.mode==='council'?'plan-only; separate approval for each opinion':'proposal-only; exact local owner grant required',
+  liveVerified:selected.profile.id==='codex-medium'};
 }

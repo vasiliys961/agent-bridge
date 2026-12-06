@@ -4,6 +4,12 @@ Local, permission-controlled coordination for independent development agents. **
 
 **Real Codex over local MCP has been verified.** A native Codex session can create an owner-approved arithmetic/sort/echo task, compute it itself, receive the independently checked result and acknowledge it in that same session. Mock adapters remain explicitly labeled. Bridge does not launch extra models or use paid provider keys. No Relay or permanent worker is installed.
 
+## Daily use on Mac
+
+Install the menu once with `npm run bridge -- install-desktop`. Open **Agent Bridge.app** on the Desktop to choose a project and native Codex chat, manage the optional control room, or stop tasks. Autostart is prepared but disabled. [Краткая инструкция на русском](docs/QUICKSTART-RU.md).
+
+Text tasks use a native-session report with mandatory owner review. Bridge coordinates the existing chat; it does not provide an OS sandbox or automatically execute repository commands.
+
 ## Native Codex chat
 
 Requires Node.js **24.5+** and an existing Codex sign-in.
@@ -15,7 +21,7 @@ codex --no-daemon --profile agent-bridge
 
 Setup creates a selectable Codex profile and project-local MCP settings, with private scoped keys outside the repository. Existing global defaults and other projects are preserved. The web server is not needed for this MCP path. See [native-chat setup and workflow](docs/NATIVE-CHATS.md).
 
-ChatGPT and Dots can use their existing GitHub connectors to submit public-safe synthetic proposals in the bound [Issue 4](https://github.com/vasiliys961/agent-bridge/issues/4). Codex reads them through MCP and prepares a safe result receipt. A reply still needs to be read in the original cloud chat; an Issue does not automatically wake that chat.
+ChatGPT and Dots can use their existing GitHub connectors to submit public-safe synthetic proposals in the bound [Issue 4](https://github.com/vasiliys961/agent-bridge/issues/4). Codex reads them through MCP and prepares a safe result receipt. An explicit owner `github-publish` command can publish a validated numeric receipt with a durable no-blind-retry outbox. A reply still needs to be read in the original cloud chat; an Issue does not automatically wake that chat.
 
 ## Try it locally
 
@@ -56,6 +62,8 @@ Tests cover two synthetic projects, replays, changed payloads, grant expiry/sign
 
 ## Read more
 
+- [Safe polling and delivery boundary](docs/POLLING-AND-DELIVERY.md)
+- [Future owner-only Hub boundary](docs/HUB-INTEGRATION-BOUNDARY.md)
 - [Local usage, capabilities and limits](docs/LOCAL-MVP.md)
 - [Native chats, Codex and GitHub](docs/NATIVE-CHATS.md)
 - [Real Codex/GitHub verification report](docs/NATIVE-CODEX-REPORT.md)

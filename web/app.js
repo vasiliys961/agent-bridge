@@ -25,7 +25,7 @@ async function refresh(){
  if(!state.sessions.has(project.id)){const s=await call('session.register',{projectId:project.id,label:'Веб-интерфейс владельца'});state.sessions.set(project.id,s.id);}
  const [tasks,memory]=await Promise.all([call('task.list',{projectId:project.id}),call('memory.get',{projectId:project.id})]);state.tasks=tasks;state.memory=memory;
  const attempts=state.status.attempts.filter(a=>a.projectId===project.id),today=new Date().toISOString().slice(0,10),daily=attempts.filter(a=>new Date(a.createdAt).toISOString().slice(0,10)===today);
- $('metric-completed').textContent=tasks.filter(t=>t.state==='completed').length;$('metric-runs').textContent=daily.length+' / '+project.policy.maxRunsPerDay;$('metric-cost').textContent=money(daily.reduce((s,a)=>s+(a.costMicros??a.reservedMicros),0));
+ $('metric-completed').textContent=tasks.filter(t=>t.state==='completed').length;$('metric-runs').textContent=daily.length+' / '+project.policy.maxRunsPerDay;$('metric-cost').textContent=daily.some(a=>a.costMicros===null)?'не измерен':money(daily.reduce((s,a)=>s+(a.costMicros??0),0));
  $('create-task').disabled=state.status.stopped;
  if(document.activeElement.closest('#limits-form')===null){$('limit-runs').value=project.policy.maxRunsPerDay;$('limit-parallel').value=project.policy.maxParallel;$('limit-budget').value=project.policy.dailyBudgetMicros/1e6;}
  const completed=tasks.filter(t=>['review','completed','handed_off'].includes(t.state));await Promise.all(completed.map(async t=>{if(!state.results.has(t.id)){const detail=await call('task.get',{projectId:project.id,taskId:t.id});if(detail.result)state.results.set(t.id,detail.result);}}));
@@ -52,7 +52,7 @@ function renderTasks(){
    },'primary');run.disabled=state.status.stopped||state.busy.has(task.id)||task.mode==='council';actions.append(run);
    }
   }
-  if(task.state==='review'){const b=action('Проверить и принять',async()=>{await invoke('task.validate');notice('Независимая проверка пройдена. Ответ доступен в исходной сессии.');},'primary');b.disabled=state.status.stopped;actions.append(b);}
+  if(task.state==='review'){const b=action('Проверить и принять',async()=>{let reviewNote;if(task.operation==='report'){reviewNote=window.prompt('После проверки результата и изменений укажите основание принятия. Автоматическая проверка качества кода не выполнялась.');if(!reviewNote?.trim())return;}await invoke('task.validate',reviewNote?{reviewNote}:{});notice('Независимая проверка пройдена. Ответ доступен в исходной сессии.');},'primary');b.disabled=state.status.stopped;actions.append(b);}
   if(['proposed','queued','running','review','uncertain','failed'].includes(task.state))actions.append(action('Отменить',()=>invoke('task.cancel')));
   if(['review','completed','failed'].includes(task.state)){
    const select=el('select');select.setAttribute('aria-label','Передать задачу другому исполнителю');select.append(el('option','Передать задачу…'));for(const [id,name]of Object.entries(profileNames)){const o=el('option',name);o.value=id;select.append(o);}select.addEventListener('change',()=>{if(select.selectedIndex>0)void safe(()=>invoke('task.handoff',{profile:select.value}));});actions.append(select);
@@ -71,7 +71,7 @@ $('refresh').addEventListener('click',()=>void safe(refresh));
 $('emergency').addEventListener('click',()=>void safe(async()=>{await call(state.status.stopped?'resume':'stop');await refresh();notice(state.status.stopped?'Остановка включена. Текущие тестовые попытки отменяются.':'Остановка снята. Старые задачи автоматически не перезапускаются.');}));
 $('task-form').addEventListener('submit',e=>{e.preventDefault();void safe(async()=>{
  const values=$('task-input').value.trim();const nums=values?values.split(/[,;\s]+/).map(Number):[];
- const params={projectId:state.projectId,title:$('task-title').value,context:$('task-context').value,mode:$('task-mode').value,complexity:$('task-complexity').value,operation:$('task-operation').value,input:nums,delayMs:Number($('task-delay').value),messageId:state.draftId,sessionId:state.sessions.get(state.projectId)};if($('task-profile').value)params.profile=$('task-profile').value;
+ const params={projectId:state.projectId,title:$('task-title').value,context:$('task-context').value,mode:$('task-mode').value,complexity:$('task-complexity').value,operation:$('task-operation').value,execution:$('task-operation').value==='report'?'session':'mock',input:nums,delayMs:Number($('task-delay').value),messageId:state.draftId,sessionId:state.sessions.get(state.projectId)};if($('task-profile').value)params.profile=$('task-profile').value;
  $('create-task').disabled=true;try{await call('task.create',params);state.draftId=crypto.randomUUID();$('task-title').value='';$('task-context').value='';await refresh();notice('Задача создана. Проверьте маршрут и разрешите один запуск.');}finally{$('create-task').disabled=state.status.stopped;}
  });});
 $('memory-form').addEventListener('submit',e=>{e.preventDefault();void safe(async()=>{await call('memory.propose',{projectId:state.projectId,body:$('memory-body').value,source:$('memory-source').value,expectedVersion:state.memory.version});$('memory-body').value='';$('memory-source').value='';await refresh();});});

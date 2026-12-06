@@ -10,3 +10,8 @@ artifacts/
 playwright-report/
 .codex/config.toml
 .codex/agent-bridge.json
+grant.key
+server.json
+server.lock
+.local-state/
+backups/
