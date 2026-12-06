@@ -17,7 +17,7 @@ export function installDesktop(stateDir:string,desktop=join(homedir(),'Desktop')
  try{
   const source=readFileSync(new URL('../packaging/AgentBridge.applescript',import.meta.url),'utf8').replace('__BRIDGE_COMMAND__',appleString(command));writeFileSync(join(temp,'launcher.applescript'),source,{mode:0o600});mkdirSync(desktop,{recursive:true});execFileSync('/usr/bin/osacompile',['-o',app,join(temp,'launcher.applescript')],{timeout:20000});
   const infoPath=join(app,'Contents/Info.plist'),info=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',infoPath],{encoding:'utf8'}));
-  info.CFBundleIdentifier='local.agent-bridge.desktop';info.CFBundleVersion='0.4.1';info.CFBundleShortVersionString='0.4.1';
+  info.CFBundleIdentifier='local.agent-bridge.desktop';info.CFBundleVersion='0.5.0';info.CFBundleShortVersionString='0.5.0';
   for(const key of Object.keys(info))if(key.startsWith('NS')&&key.endsWith('UsageDescription'))delete info[key];
   info.NSAppleEventsUsageDescription='Agent Bridge открывает отдельное окно Terminal для вашего чата Codex или локальной диспетчерской.';
   writeFileSync(infoPath,JSON.stringify(info));execFileSync('/usr/bin/plutil',['-convert','xml1',infoPath]);

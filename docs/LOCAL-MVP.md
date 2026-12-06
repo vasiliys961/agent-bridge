@@ -1,6 +1,6 @@
 # Local MVP: practical guide
 
-Version 0.4 adds daily-use controls and owner-reviewed text reports on top of verified native Codex MCP. See [the Russian guide](QUICKSTART-RU.md). Native conversations are the main interface; this guide also describes the optional test/control UI. Start with [NATIVE-CHATS.md](NATIVE-CHATS.md) for the real Codex path.
+Version 0.5 adds per-chat identity, private reconnect recovery, scoped context and bounded native-host consultation plans on top of verified native Codex MCP. See [the Russian guide](QUICKSTART-RU.md). Native conversations are the main interface; this guide also describes the optional test/control UI. Start with [NATIVE-CHATS.md](NATIVE-CHATS.md) for the real Codex path.
 
 ## What works now
 
@@ -78,4 +78,4 @@ If a launch may have occurred, lease expiry produces **UNKNOWN**, never a blind 
 
 When reviewing an UNKNOWN attempt, the owner can record evidence and its accounted cost. This is a manual reconciliation entry, not an automatic proof that an external process stopped. No autonomous external executor is enabled in this release.
 
-The implementation follows the local subset of the [unified RFC](https://github.com/vasiliys961/agent-bridge/issues/3#issuecomment-7454041335) and [ChatGPT's review](https://github.com/vasiliys961/agent-bridge/issues/3#issuecomment-7454270911). Autonomous provider launchers, cloud Relay, encrypted remote storage, consensus execution and durable reconnection to native chats remain future work requiring separate verification and authorization. See [the verified native Codex/GitHub path](NATIVE-CHATS.md).
+The implementation follows the local subset of the [unified RFC](https://github.com/vasiliys961/agent-bridge/issues/3#issuecomment-7454041335) and [ChatGPT's review](https://github.com/vasiliys961/agent-bridge/issues/3#issuecomment-7454270911). Autonomous provider launchers, cloud Relay, encrypted remote storage, consensus execution and portable cloud-chat wake-up remain future work requiring separate verification and authorization. See [the verified native Codex/GitHub path](NATIVE-CHATS.md).

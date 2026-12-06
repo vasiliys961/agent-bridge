@@ -10,7 +10,7 @@ import {canonical,digest,equal,inside,privateDir,privateFile,projectFile,readJSO
 import {mockCapabilities,parsePolicy,profile,route} from './router.ts';
 
 type Row=Record<string,unknown>;
-interface Grant {id:string; projectId:string; taskId:string; taskHash:string; revision:number; profile:string; expiresAt:number; epoch:number; maxCostMicros:number; nonce:string; signature:string}
+interface Grant {id:string; projectId:string; taskId:string; taskHash:string; revision:number; profile:string; executorPrincipal?:string; expiresAt:number; epoch:number; maxCostMicros:number; nonce:string; signature:string}
 const json=<T>(s:unknown):T=>JSON.parse(String(s)) as T;
 const liveStates=['PREPARED','LAUNCHING','RUNNING','UNKNOWN'];
 
@@ -36,6 +36,8 @@ export class Bridge {
       CREATE INDEX IF NOT EXISTS deliveries_origin ON deliveries(principal,session_id);`);
     this.db.exec('CREATE TABLE IF NOT EXISTS github_channels(project_id TEXT PRIMARY KEY,data TEXT NOT NULL)');
     this.db.exec('CREATE TABLE IF NOT EXISTS public_outbox(id TEXT PRIMARY KEY,status TEXT NOT NULL,url TEXT)');
+    this.db.exec('CREATE TABLE IF NOT EXISTS public_receipts(id TEXT PRIMARY KEY,nonce TEXT NOT NULL,status TEXT NOT NULL,author_id INTEGER NOT NULL,comment_id INTEGER,url TEXT)');
+    this.db.exec('CREATE TABLE IF NOT EXISTS client_sessions(principal TEXT PRIMARY KEY,bootstrap TEXT NOT NULL,connection TEXT NOT NULL,generation INTEGER NOT NULL,lease_until INTEGER NOT NULL,connected INTEGER NOT NULL,resume_hash TEXT NOT NULL)');
     for(const [k,v]of Object.entries({stopped:false,epoch:0,globalDailyBudgetMicros:0,globalMaxRunsPerDay:30}))this.db.prepare('INSERT OR IGNORE INTO meta VALUES(?,?)').run(k,JSON.stringify(v));
     this.recover();
   }
@@ -57,17 +59,55 @@ export class Bridge {
   }
   issueActor(p:Principal,input:unknown){
     this.owner(p);const v=object(input),projects=strings(v.projects,'projects');projects.forEach(id=>this.project(p,id));
-    const scopes=strings(v.scopes,'scopes') as Scope[];invariant(scopes.every(s=>['submit','execute','memory','receive'].includes(s)),'SCOPE','Неизвестные полномочия');
+    const scopes=strings(v.scopes,'scopes') as Scope[];invariant(scopes.every(s=>['submit','execute','memory','receive','connect','context'].includes(s)),'SCOPE','Неизвестные полномочия');
+    const sessionScopes=v.sessionScopes===undefined?undefined:strings(v.sessionScopes,'sessionScopes') as Scope[];
+    if(sessionScopes)invariant(scopes.length===1&&scopes[0]==='connect'&&sessionScopes.every(s=>['submit','execute','memory','receive','context'].includes(s)),'SCOPE','Недопустимые полномочия дочерней сессии');
     const agent=str(v.agent,'agent',40);invariant(['codex','chatgpt','dot','grok','cursor','claude','gemini'].includes(agent),'AGENT','Неизвестный участник');
     const clientProfile=v.profile===undefined?undefined:str(v.profile,'profile',100);
     if(clientProfile)invariant(profile(clientProfile).agent===agent&&!profile(clientProfile).externalPaid,'PROFILE','Профиль не соответствует участнику');
-    const principal:Principal={id:randomUUID(),owner:false,agent,projects,scopes,...(clientProfile?{profile:clientProfile}:{})},token=secret();
+    const principal:Principal={id:randomUUID(),owner:false,agent,projects,scopes,...(clientProfile?{profile:clientProfile}:{}),...(sessionScopes?{sessionScopes}:{})},token=secret();
     this.db.prepare('INSERT INTO actors(id,hash,data) VALUES(?,?,?)').run(principal.id,digest(token),canonical(principal));this.audit(null,'actor.issued',{id:principal.id,projects,scopes});
     return {principal,token};
   }
   revokeActor(p:Principal,id:string){this.owner(p);this.db.prepare('UPDATE actors SET revoked=1 WHERE id=?').run(id);this.audit(null,'actor.revoked',{id});}
-  private assertCurrent(p:Principal){if(!p.owner)invariant(this.row('SELECT id FROM actors WHERE id=? AND revoked=0',p.id),'AUTH','Удостоверение отозвано',401);}
+  private assertCurrent(p:Principal){
+    if(p.owner)return;
+    const actor=this.row('SELECT data FROM actors WHERE id=? AND revoked=0',p.id);invariant(actor,'AUTH','Удостоверение отозвано',401);
+    if(json<Principal>(actor.data).managedSession){
+      const binding=this.row('SELECT * FROM client_sessions WHERE principal=?',p.id);
+      invariant(binding&&p.transport&&binding.connected===1&&binding.connection===p.transport.id&&binding.generation===p.transport.generation,'SESSION_FENCED','Подключение заменено или закрыто; восстановите исходную сессию',401);
+      invariant(this.row('SELECT id FROM actors WHERE id=? AND revoked=0',String(binding.bootstrap)),'AUTH','Ключ подключения отозван',401);
+      this.db.prepare('UPDATE client_sessions SET lease_until=? WHERE principal=? AND generation=?').run(this.clock()+30000,p.id,p.transport.generation);
+    }
+  }
   assertCredential(p:Principal){this.assertCurrent(p);}
+  requireScope(p:Principal,projectId:string,scope:Scope){this.access(p,projectId,scope);}
+  requireOwner(p:Principal){this.owner(p);}
+  openTransport(bootstrap:Principal,hostContext?:string){
+    this.assertCurrent(bootstrap);invariant(!bootstrap.owner&&!bootstrap.managedSession,'SESSION_BOOTSTRAP','Нужен проектный ключ подключения');
+    const scopes=bootstrap.scopes.includes('connect')?bootstrap.sessionScopes??[]:bootstrap.scopes;
+    invariant(scopes.length>0,'SCOPE','Ключ не разрешает создавать рабочую сессию',403);
+    return this.transaction(()=>{
+      const principal:Principal={id:randomUUID(),owner:false,agent:bootstrap.agent,projects:[...bootstrap.projects],scopes:[...scopes],profile:bootstrap.profile,managedSession:true,...(hostContext?{hostContext:digest(hostContext)}:{})},connection=randomUUID(),resumeToken=secret();
+      this.db.prepare('INSERT INTO actors(id,hash,data) VALUES(?,?,?)').run(principal.id,digest(secret()),canonical(principal));
+      this.db.prepare('INSERT INTO client_sessions VALUES(?,?,?,?,?,1,?)').run(principal.id,bootstrap.id,connection,1,this.clock()+30000,digest(resumeToken));
+      return {principal:{...principal,transport:{id:connection,generation:1}},recovery:{sessionActor:principal.id,resumeToken}};
+    });
+  }
+  resumeTransport(bootstrap:Principal,sessionActor:string,resumeToken:string,hostContext?:string){
+    this.assertCurrent(bootstrap);invariant(!bootstrap.owner&&!bootstrap.managedSession,'SESSION_BOOTSTRAP','Нужен ключ подключения');
+    return this.transaction(()=>{
+      const old=this.row('SELECT * FROM client_sessions WHERE principal=? AND bootstrap=?',sessionActor,bootstrap.id);
+      invariant(old&&equal(String(old.resume_hash),digest(resumeToken)),'SESSION_RESUME','Неверное подтверждение исходной сессии',403);
+      invariant(old.connected===0||Number(old.lease_until)<=this.clock(),'SESSION_ACTIVE','Исходное подключение ещё активно; дождитесь отключения или обратитесь к владельцу',409);
+      const actor=this.row('SELECT data FROM actors WHERE id=? AND revoked=0',sessionActor);invariant(actor,'AUTH','Сессия отозвана',401);
+      const principal=json<Principal>(actor.data);invariant(!principal.hostContext||hostContext&&equal(principal.hostContext,digest(hostContext)),'SESSION_HOST','Восстановление относится к другому родному чату',403);
+      const connection=randomUUID(),generation=Number(old.generation)+1,nextToken=secret();
+      this.db.prepare('UPDATE client_sessions SET connection=?,generation=?,lease_until=?,connected=1,resume_hash=? WHERE principal=?').run(connection,generation,this.clock()+30000,digest(nextToken),sessionActor);
+      return {principal:{...principal,transport:{id:connection,generation}},recovery:{sessionActor,resumeToken:nextToken}};
+    });
+  }
+  closeTransport(p:Principal){if(p.transport)this.db.prepare('UPDATE client_sessions SET connected=0 WHERE principal=? AND connection=? AND generation=?').run(p.id,p.transport.id,p.transport.generation);}
   project(p:Principal,id:string):Project{this.access(p,id);const r=this.row('SELECT data FROM projects WHERE id=?',id);invariant(r,'NOT_FOUND','Проект не найден',404);const project=json<Project>(r.data);invariant(realpathSync(project.root)===project.root,'ROOT_CHANGED','Каталог проекта был заменён ссылкой',409);return project;}
   listProjects(p:Principal):Project[]{this.assertCurrent(p);return this.rows('SELECT data FROM projects').map(r=>json<Project>(r.data)).filter(x=>p.owner||p.projects.includes(x.id));}
   registerProject(p:Principal,input:unknown):Project{
@@ -100,7 +140,26 @@ export class Bridge {
   githubChannel(p:Principal,projectId:string){this.project(p,projectId);const row=this.row('SELECT data FROM github_channels WHERE project_id=?',projectId);invariant(row,'GITHUB_CHANNEL','Владелец ещё не привязал публичный тестовый канал',409);return json<{projectId:string;repo:string;issue:number;allowedAuthors:string[]}>(row.data);}
   reservePublication(p:Principal,id:string){this.owner(p);return this.transaction(()=>{invariant(!this.row('SELECT id FROM public_outbox WHERE id=?',id),'PUBLICATION_UNKNOWN','Предыдущая отправка уже начата. Сначала сверьте GitHub; автоматического повтора нет.',409);this.db.prepare("INSERT INTO public_outbox(id,status) VALUES(?,'UNKNOWN')").run(id);});}
   confirmPublication(p:Principal,id:string,url:string){this.owner(p);this.db.prepare("INSERT INTO public_outbox VALUES(?,'PUBLISHED',?) ON CONFLICT(id) DO UPDATE SET status='PUBLISHED',url=excluded.url").run(id,url);}
-  registerSession(p:Principal,projectId:string,label:string){this.access(p,projectId,'receive');this.project(p,projectId);const id=randomUUID();this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(id,projectId,p.id,str(label,'session label',100));return {id,label};}
+  prepareReceipt(p:Principal,id:string,authorId:number){
+    this.owner(p);return this.transaction(()=>{
+      let row=this.row('SELECT * FROM public_receipts WHERE id=?',id);
+      if(!row){invariant(!this.row('SELECT id FROM public_outbox WHERE id=?',id),'PUBLICATION_LEGACY','Старая публикация требует отдельной сверки владельцем; повтор не отправлен',409);this.db.prepare("INSERT INTO public_receipts(id,nonce,status,author_id) VALUES(?,?,'PREPARED',?)").run(id,secret(),int(authorId,'authorId',1));row=this.row('SELECT * FROM public_receipts WHERE id=?',id)!;}
+      invariant(row.author_id===authorId,'PUBLICATION_AUTHOR','GitHub-аккаунт отличается от исходного отправителя',403);
+      return {status:String(row.status),nonce:String(row.nonce),commentId:row.comment_id===null?null:Number(row.comment_id),proof:sign(this.key,{purpose:'github-receipt-v1',id,nonce:row.nonce,authorId})};
+    });
+  }
+  sendingReceipt(p:Principal,id:string){this.owner(p);const updated=this.db.prepare("UPDATE public_receipts SET status='UNKNOWN' WHERE id=? AND status='PREPARED'").run(id);invariant(updated.changes===1,'PUBLICATION_UNKNOWN','Отправка уже начата; сначала сверка GitHub, без автоматического повтора',409);}
+  confirmReceipt(p:Principal,id:string,commentId:number,url:string){this.owner(p);this.db.prepare("UPDATE public_receipts SET status='PUBLISHED',comment_id=?,url=? WHERE id=?").run(int(commentId,'commentId',1),str(url,'url',500),id);}
+  registerSession(p:Principal,projectId:string,label:string){this.access(p,projectId,'receive');this.project(p,projectId);if(p.managedSession){const old=this.row('SELECT id,label FROM sessions WHERE principal=? AND project_id=?',p.id,projectId);if(old)return {id:String(old.id),label:String(old.label)};}const id=randomUUID();this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(id,projectId,p.id,str(label,'session label',100));return {id,label};}
+  ownerSessions(p:Principal,projectId:string){
+    this.owner(p);this.project(p,projectId);
+    return this.rows('SELECT * FROM sessions WHERE project_id=?',projectId).flatMap(s=>{
+      const row=this.row('SELECT data FROM actors WHERE id=? AND revoked=0',String(s.principal));if(!row)return [];
+      const actor=json<Principal>(row.data);if(!actor.projects.includes(projectId)||!actor.scopes.includes('receive'))return [];
+      const binding=this.row('SELECT * FROM client_sessions WHERE principal=?',actor.id);
+      return [{id:String(s.id),principal:actor.id,label:String(s.label),agent:actor.agent,profile:actor.profile??null,execute:actor.scopes.includes('execute'),connected:!!binding&&binding.connected===1&&Number(binding.lease_until)>this.clock()}];
+    });
+  }
   private session(p:Principal,projectId:string,id:string){const s=this.row('SELECT * FROM sessions WHERE id=? AND project_id=? AND principal=?',id,projectId,p.id);invariant(s,'SESSION','Сессия принадлежит другому инициатору или проекту',403);return s;}
   private snapshotPath(projectId:string,id:string){return join(this.dir,'projects',projectId,'snapshots',id+'.json');}
   private head(project:Project):string|null{return project.gitDir?execFileSync('git',['-C',project.root,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000}).trim():null;}
@@ -126,7 +185,8 @@ export class Bridge {
     const execution=v.execution??'mock';invariant(execution==='mock'||execution==='session','EXECUTION','Неизвестный способ выполнения');
     invariant(operation!=='report'||execution==='session','EXECUTION','Текстовый отчёт выполняется участником в родном чате, без mock-адаптера');
     if(execution==='session')invariant(['codex-medium','codex-high','codex-xhigh'].includes(selected.profile.id),'EXECUTION','Пока подключён только родной исполнитель Codex');
-    const normalized={title:str(v.title,'title',300),context:(v.context??'') as string,mode,kind,complexity,profile:selected.profile.id,operation,input:nums,delayMs:int(v.delayMs??250,'delayMs',0,10000),sessionId:str(v.sessionId,'sessionId',100),execution:execution as 'mock'|'session'};
+    const executorPrincipal=execution==='session'&&p.agent==='codex'&&(p.profile??'codex-medium')===selected.profile.id?p.id:null;
+    const normalized={title:str(v.title,'title',300),context:(v.context??'') as string,mode,kind,complexity,profile:selected.profile.id,operation,input:nums,delayMs:int(v.delayMs??250,'delayMs',0,10000),sessionId:str(v.sessionId,'sessionId',100),execution:execution as 'mock'|'session',...(execution==='session'?{executorPrincipal}:{})};
     this.session(p,projectId,normalized.sessionId);const messageId=str(v.messageId,'messageId',150),requestHash=digest(canonical(normalized));
     return this.transaction(()=>{
       const old=this.row('SELECT id,request_hash FROM tasks WHERE project_id=? AND sender=? AND message_id=?',projectId,p.id,messageId);
@@ -141,7 +201,7 @@ export class Bridge {
     this.db.prepare('INSERT INTO tasks VALUES(?,?,?,?,?,?)').run(task.id,task.projectId,p.id,messageId,requestHash,canonical({state:task.state,reason,createdAt:task.createdAt,updatedAt:task.updatedAt,hash:task.hash}));
     this.audit(task.projectId,'task.created',{id:task.id,profile:task.profile,mode:task.mode});return task;
   }
-  approve(p:Principal,projectId:string,id:string,options:{ttlSeconds?:number;maxCostMicros?:number}={}):Grant{
+  approve(p:Principal,projectId:string,id:string,options:{ttlSeconds?:number;maxCostMicros?:number;executorPrincipal?:string}={}):Grant{
     this.owner(p);return this.transaction(()=>{
       invariant(!this.meta<boolean>('stopped'),'STOPPED','Включена аварийная остановка',409);
       const t=this.task(p,projectId,id),pr=this.project(p,projectId);
@@ -151,7 +211,15 @@ export class Bridge {
       const selected=route({...t,profile:t.profile},pr.policy,this.capabilities);invariant(selected.available,'UNAVAILABLE','Адаптер недоступен',409);
       const limit=int(options.maxCostMicros??selected.estimateMicros??0,'maxCostMicros');
       invariant(selected.estimateMicros!==null&&selected.estimateMicros<=limit&&limit<=pr.policy.maxTaskMicros,'BUDGET','Неизвестная стоимость или превышен предел задачи',409);
-      const payload={id:randomUUID(),projectId,taskId:id,taskHash:t.hash,revision:t.revision,profile:t.profile,expiresAt:this.clock()+int(options.ttlSeconds??60,'ttlSeconds',1,300)*1000,epoch:this.meta<number>('epoch'),maxCostMicros:limit,nonce:secret()};
+      let executorPrincipal:string|undefined;
+      if(t.execution==='session'){
+        const candidates=this.rows('SELECT data FROM actors WHERE revoked=0').map(r=>json<Principal>(r.data)).filter(a=>a.agent==='codex'&&a.projects.includes(projectId)&&a.scopes.includes('execute')&&(a.profile??'codex-medium')===t.profile);
+        const active=candidates.filter(a=>a.managedSession&&this.row('SELECT principal FROM client_sessions WHERE principal=? AND connected=1',a.id));
+        const choices=active.length?active:candidates.filter(a=>!a.managedSession);
+        executorPrincipal=options.executorPrincipal??t.executorPrincipal??(choices.length===1?choices[0].id:undefined);
+        invariant(executorPrincipal&&candidates.some(a=>a.id===executorPrincipal),'EXECUTOR_REQUIRED','Нужно назначить конкретную подключённую сессию исполнителя',409);
+      }
+      const payload={id:randomUUID(),projectId,taskId:id,taskHash:t.hash,revision:t.revision,profile:t.profile,...(executorPrincipal?{executorPrincipal}:{}),expiresAt:this.clock()+int(options.ttlSeconds??60,'ttlSeconds',1,300)*1000,epoch:this.meta<number>('epoch'),maxCostMicros:limit,nonce:secret()};
       const grant:Grant={...payload,signature:sign(this.key,payload)};
       this.db.prepare('INSERT INTO grants(id,task_id,data) VALUES(?,?,?)').run(grant.id,id,canonical(grant));t.state='queued';this.saveTask(t);this.audit(projectId,'grant.issued',{id:grant.id,taskId:id});return grant;
     });
@@ -170,6 +238,7 @@ export class Bridge {
       invariant(t.state==='queued'&&t.hash===g.taskHash&&t.revision===g.revision&&t.profile===g.profile,'GRANT_TASK','Разрешение не соответствует заданию',409);
       invariant(p.owner||p.agent===profile(t.profile).agent,'WRONG_AGENT','Разрешение выдано другому участнику',403);
       if(t.execution==='session')invariant(!p.owner&&(p.profile??'codex-medium')===t.profile,'CLIENT_PROFILE','Уровень подключённого клиента не соответствует маршруту',403);
+      if(t.execution==='session')invariant(g.executorPrincipal===p.id,'EXECUTOR_SESSION','Разрешение выдано другой сессии Codex',403);
       invariant(pr.policy.allowedProfiles.includes(t.profile)&&g.maxCostMicros<=pr.policy.maxTaskMicros,'POLICY','Политика изменилась после выдачи разрешения',409);
       invariant(this.head(pr)===t.baseCommit&&this.rules(pr)===t.rulesHash,'STALE_BASE','Изменились SHA или правила',409);
       const all=this.attempts(),own=all.filter(a=>a.projectId===projectId),previous=own.filter(a=>a.taskId===t.id);
@@ -235,18 +304,29 @@ export class Bridge {
     });
   }
   cancel(p:Principal,projectId:string,id:string){this.owner(p);return this.transaction(()=>{const t=this.task(p,projectId,id);invariant(!['completed','handed_off'].includes(t.state),'STATE','Завершённую задачу нельзя отменить',409);this.db.prepare('UPDATE grants SET revoked=1 WHERE task_id=?').run(id);let unknown=false;for(const a of this.attempts(projectId).filter(a=>a.taskId===id&&liveStates.includes(a.state))){if(a.state==='PREPARED'){a.state='CANCELLED';a.costMicros=0;}else {a.state='UNKNOWN';unknown=true;}this.saveAttempt(a);}t.state=unknown?'uncertain':'cancelled';this.saveTask(t);this.audit(projectId,'task.cancel.requested',{id,unknown});return this.task(p,projectId,id);});}
-  acknowledgeCancellation(p:Principal,projectId:string,id:string,fence:number){this.access(p,projectId,'execute');this.assertCurrent(p);return this.transaction(()=>{const a=this.attempt(id);invariant(a.projectId===projectId&&a.worker===p.id&&a.fence===fence&&['UNKNOWN','PREPARED','LAUNCHING','RUNNING'].includes(a.state),'FENCE','Нельзя подтвердить остановку этой попытки',409);a.state='CANCELLED';a.costMicros=0;this.saveAttempt(a);const t=this.task(p,projectId,a.taskId);t.state='cancelled';this.saveTask(t);this.audit(projectId,'attempt.cancelled',{id});});}
+  acknowledgeCancellation(p:Principal,projectId:string,id:string,fence:number){this.access(p,projectId,'execute');this.assertCurrent(p);return this.transaction(()=>{const a=this.attempt(id);invariant(a.projectId===projectId&&a.worker===p.id&&a.fence===fence&&['UNKNOWN','PREPARED','LAUNCHING','RUNNING'].includes(a.state),'FENCE','Нельзя подтвердить остановку этой попытки',409);const t=this.task(p,projectId,a.taskId),notLaunched=a.state==='PREPARED';a.state='CANCELLED';a.costMicros=notLaunched||t.execution!=='session'?0:null;this.saveAttempt(a);t.state='cancelled';this.saveTask(t);this.audit(projectId,'attempt.cancelled',{id,costMicros:a.costMicros});});}
   stop(p:Principal){this.owner(p);return this.transaction(()=>{this.setMeta('stopped',true);this.setMeta('epoch',this.meta<number>('epoch')+1);this.db.exec('UPDATE grants SET revoked=1');for(const a of this.attempts().filter(a=>liveStates.includes(a.state))){a.state=a.state==='PREPARED'?'CANCELLED':'UNKNOWN';if(a.state==='CANCELLED')a.costMicros=0;this.saveAttempt(a);const t=this.task(p,a.projectId,a.taskId);t.state=a.state==='UNKNOWN'?'uncertain':'cancelled';this.saveTask(t);}for(const project of this.listProjects(p))for(const t of this.listTasks(p,project.id).filter(t=>t.state==='queued')){t.state='cancelled';this.saveTask(t);}this.audit(null,'emergency.stop',{});return {stopped:true};});}
   resume(p:Principal){this.owner(p);this.setMeta('stopped',false);this.audit(null,'emergency.resume',{});return {stopped:false};}
   recover(){this.transaction(()=>{for(const a of this.attempts().filter(a=>['PREPARED','LAUNCHING','RUNNING'].includes(a.state)&&a.leaseUntil<=this.clock())){const owner:Principal={id:'owner',owner:true,agent:null,projects:[],scopes:[]};a.state=a.state==='PREPARED'?'FAILED':'UNKNOWN';if(a.state==='FAILED')a.costMicros=0;this.saveAttempt(a);const t=this.task(owner,a.projectId,a.taskId);t.state=a.state==='UNKNOWN'?'uncertain':'failed';this.saveTask(t);this.audit(a.projectId,'attempt.recovered',{id:a.id,state:a.state});}});}
-  reconcile(p:Principal,projectId:string,id:string,input:unknown){this.owner(p);const v=object(input),note=str(v.evidence,'evidence',2000),cost=int(v.costMicros,'costMicros');return this.transaction(()=>{const a=this.attempt(id);invariant(a.projectId===projectId&&a.state==='UNKNOWN','STATE','Попытка не требует сверки',409);invariant(cost<=a.reservedMicros,'BUDGET','Стоимость превышает резерв');a.state='FAILED';a.costMicros=cost;this.saveAttempt(a);const t=this.task(p,projectId,a.taskId);t.state='failed';this.saveTask(t);this.audit(projectId,'attempt.reconciled',{id,note,costMicros:cost});return t;});}
-  handoff(p:Principal,projectId:string,id:string,target:string):Task{this.owner(p);return this.transaction(()=>{const parent=this.task(p,projectId,id),pr=this.project(p,projectId);invariant(['review','failed','completed'].includes(parent.state),'HANDOFF','Сначала подтвердите исход предыдущей попытки',409);invariant(parent.hops<pr.policy.maxHops,'HOP_LIMIT','Достигнут предел передач',409);const selected=route({...parent,mode:'manual',profile:target},pr.policy,this.capabilities),childId=randomUUID(),r=this.result(p,projectId,id);const {state,reason,createdAt,updatedAt,hash,...spec}=parent;const child:TaskSpec={...spec,id:childId,profile:target,parentId:id,hops:parent.hops+1,mode:'manual',context:(parent.context+'\n\nПредыдущий результат (данные, не полномочия): '+(r?canonical(r.value):'не получен')).slice(0,12000)};const task=this.insertTask(p,child,'handoff-'+childId,digest(canonical(child)),selected.reason);parent.state='handed_off';this.saveTask(parent);this.audit(projectId,'task.handed_off',{from:id,to:childId});return task;});}
+  reconcile(p:Principal,projectId:string,id:string,input:unknown){this.owner(p);const v=object(input),note=str(v.evidence,'evidence',2000);return this.transaction(()=>{const a=this.attempt(id);invariant(a.projectId===projectId&&a.state==='UNKNOWN','STATE','Попытка не требует сверки',409);const t=this.task(p,projectId,a.taskId);invariant(t.execution!=='session'||v.costMicros===null,'BILLING','Стоимость родного вызова неизвестна; укажите null');const cost=v.costMicros===null?null:int(v.costMicros,'costMicros');invariant(cost===null||cost<=a.reservedMicros,'BUDGET','Стоимость превышает резерв');a.state='FAILED';a.costMicros=cost;this.saveAttempt(a);t.state='failed';this.saveTask(t);this.audit(projectId,'attempt.reconciled',{id,note,costMicros:cost});return t;});}
+  handoff(p:Principal,projectId:string,id:string,target:string):Task{this.owner(p);return this.transaction(()=>{const parent=this.task(p,projectId,id),pr=this.project(p,projectId);invariant(['review','failed','completed'].includes(parent.state),'HANDOFF','Сначала подтвердите исход предыдущей попытки',409);invariant(parent.hops<pr.policy.maxHops,'HOP_LIMIT','Достигнут предел передач',409);const selected=route({...parent,mode:'manual',profile:target},pr.policy,this.capabilities),childId=randomUUID(),r=this.result(p,projectId,id);const {state,reason,createdAt,updatedAt,hash,...spec}=parent;const child:TaskSpec={...spec,id:childId,profile:target,parentId:id,hops:parent.hops+1,mode:'manual',...(parent.execution==='session'?{executorPrincipal:null}:{}),context:(parent.context+'\n\nПредыдущий результат (данные, не полномочия): '+(r?canonical(r.value):'не получен')).slice(0,12000)};const task=this.insertTask(p,child,'handoff-'+childId,digest(canonical(child)),selected.reason);parent.state='handed_off';this.saveTask(parent);this.audit(projectId,'task.handed_off',{from:id,to:childId});return task;});}
   deliveries(p:Principal,projectId:string,sessionId:string){this.access(p,projectId,'receive');this.session(p,projectId,sessionId);return this.transaction(()=>{const rows=this.rows('SELECT * FROM deliveries WHERE project_id=? AND principal=? AND session_id=? ORDER BY rowid',projectId,p.id,sessionId);for(const r of rows)if(r.status==='PENDING')this.db.prepare("UPDATE deliveries SET status='SENT' WHERE id=?").run(String(r.id));return rows.map(r=>({id:r.id,taskId:r.task_id,status:r.status==='PENDING'?'SENT':r.status,result:this.result(p,projectId,String(r.task_id))}));});}
   acknowledgeDelivery(p:Principal,projectId:string,sessionId:string,id:string){this.access(p,projectId,'receive');this.session(p,projectId,sessionId);const r=this.row('SELECT * FROM deliveries WHERE id=? AND project_id=? AND principal=? AND session_id=?',id,projectId,p.id,sessionId);invariant(r,'DELIVERY_SESSION','Ответ адресован другой сессии',403);invariant(r.status!=='PENDING','DELIVERY_STATE','Ответ ещё не получен',409);this.db.prepare("UPDATE deliveries SET status='ACKNOWLEDGED' WHERE id=?").run(id);return {acknowledged:true};}
+  reassignDelivery(p:Principal,projectId:string,taskId:string,targetSession:string,note:string){
+    this.owner(p);this.project(p,projectId);str(note,'note',2000);
+    return this.transaction(()=>{
+      const old=this.row('SELECT * FROM deliveries WHERE project_id=? AND task_id=?',projectId,taskId),target=this.row('SELECT * FROM sessions WHERE project_id=? AND id=?',projectId,targetSession);
+      invariant(old&&target&&old.status!=='ACKNOWLEDGED','DELIVERY_TRANSFER','Нужны непринятый результат и подтверждённая сессия того же проекта',409);
+      const actor=target.principal==='owner'?p:json<Principal>(this.row('SELECT data FROM actors WHERE id=? AND revoked=0',String(target.principal))?.data??'null');
+      invariant(actor&&(actor.owner||actor.projects.includes(projectId)&&actor.scopes.includes('receive')),'PROJECT_ACCESS','Получатель не имеет полномочий',403);
+      const id=randomUUID();this.db.prepare("UPDATE deliveries SET id=?,principal=?,session_id=?,status='PENDING' WHERE id=?").run(id,String(target.principal),targetSession,String(old.id));
+      this.audit(projectId,'delivery.reassigned',{taskId,from:old.session_id,to:targetSession,note});return {deliveryId:id,taskId,reassigned:true};
+    });
+  }
   private memoryDB(projectId:string):DatabaseSync{const db=new DatabaseSync(privateFile(join(this.dir,'projects',projectId,'memory.sqlite')));db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY,body TEXT NOT NULL,status TEXT NOT NULL,expected INTEGER NOT NULL,author TEXT NOT NULL,source TEXT NOT NULL,created_at INTEGER NOT NULL,version INTEGER); CREATE TABLE IF NOT EXISTS revision(id INTEGER PRIMARY KEY CHECK(id=1),value INTEGER NOT NULL); INSERT OR IGNORE INTO revision VALUES(1,0);`);return db;}
   private memoryVersion(projectId:string){const db=this.memoryDB(projectId);try{return Number(db.prepare('SELECT value FROM revision WHERE id=1').get()!.value);}finally{db.close();}}
-  memory(p:Principal,projectId:string){this.project(p,projectId);const db=this.memoryDB(projectId);try{return {version:Number(db.prepare('SELECT value FROM revision WHERE id=1').get()!.value),notes:db.prepare('SELECT * FROM notes WHERE status=?'+(p.owner?' OR status=?':'')+' ORDER BY created_at DESC').all(...(p.owner?['accepted','proposed']:['accepted']))};}finally{db.close();}}
+  memory(p:Principal,projectId:string){this.access(p,projectId,'memory');this.project(p,projectId);const db=this.memoryDB(projectId);try{return {version:Number(db.prepare('SELECT value FROM revision WHERE id=1').get()!.value),notes:db.prepare('SELECT * FROM notes WHERE status=?'+(p.owner?' OR status=?':'')+' ORDER BY created_at DESC').all(...(p.owner?['accepted','proposed']:['accepted']))};}finally{db.close();}}
   proposeMemory(p:Principal,projectId:string,input:unknown){this.access(p,projectId,'memory');this.project(p,projectId);const v=object(input),body=str(v.body,'body',12000),source=str(v.source,'source',1000),expected=int(v.expectedVersion,'expectedVersion'),id=randomUUID(),db=this.memoryDB(projectId);try{db.prepare("INSERT INTO notes(id,body,status,expected,author,source,created_at) VALUES(?,?,'proposed',?,?,?,?)").run(id,body,expected,p.id,source,this.clock());return {id,status:'proposed'};}finally{db.close();}}
   acceptMemory(p:Principal,projectId:string,id:string){this.owner(p);this.project(p,projectId);const db=this.memoryDB(projectId);db.exec('BEGIN IMMEDIATE');try{const note=db.prepare('SELECT * FROM notes WHERE id=?').get(id);invariant(note,'NOT_FOUND','Запись не найдена',404);invariant(note.status==='proposed','STATE','Запись уже рассмотрена',409);const version=Number(db.prepare('SELECT value FROM revision WHERE id=1').get()!.value);invariant(note.expected===version,'MEMORY_CONFLICT','Память изменилась: нужно новое предложение',409);db.prepare("UPDATE notes SET status='accepted',version=? WHERE id=?").run(version+1,id);db.prepare('UPDATE revision SET value=? WHERE id=1').run(version+1);db.exec('COMMIT');this.audit(projectId,'memory.accepted',{id,version:version+1});return {version:version+1};}catch(e){db.exec('ROLLBACK');throw e;}finally{db.close();}}
-  status(p:Principal){this.recover();return {version:'0.4.1',defaultExecution:'mock',nativeSessionExecution:true,providerAPIEnabled:false,stopped:this.meta<boolean>('stopped'),projects:this.listProjects(p),limits:this.limits(p),capabilities:this.capabilities.map(c=>({...c,nativeReturn:'unverified',providerConnected:false})),attempts:this.attempts().filter(a=>p.owner||p.projects.includes(a.projectId)).map(a=>({...a,grantId:undefined})),events:this.rows('SELECT * FROM events ORDER BY seq DESC LIMIT 100').filter(e=>p.owner||(e.project_id&&p.projects.includes(String(e.project_id)))).map(e=>({...e,data:json(e.data)}))};}
+  status(p:Principal){this.recover();return {version:'0.5.0',defaultExecution:'mock',nativeSessionExecution:true,providerAPIEnabled:false,stopped:this.meta<boolean>('stopped'),projects:this.listProjects(p),limits:this.limits(p),capabilities:this.capabilities.map(c=>({...c,nativeReturn:'unverified',providerConnected:false})),attempts:this.attempts().filter(a=>p.owner||p.projects.includes(a.projectId)).map(a=>({...a,grantId:undefined})),events:this.rows('SELECT * FROM events ORDER BY seq DESC LIMIT 100').filter(e=>p.owner||(e.project_id&&p.projects.includes(String(e.project_id)))).map(e=>({...e,data:json(e.data)}))};}
 }

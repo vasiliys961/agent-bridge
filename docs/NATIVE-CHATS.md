@@ -104,3 +104,9 @@ The stop command authenticates to that server; it does not kill a PID or unrelat
 - Verified live: real Codex CLI, existing ChatGPT sign-in, bound public Issue read through MCP, native computation, independent Gate and result/receipt in the same initiating session.
 - Verified in isolated contracts: a ChatGPT principal can originate a task for a separate Codex principal; project/session checks prevent reply theft.
 - Not claimed: automatic repository command execution, native ChatGPT/Dots active-chat injection, autonomous GitHub publication, cloud monitoring, provider-attested model identity or automatic import of confidential projects.
+
+## Version 0.5: Desktop, recovery and natural consultations
+
+The default Desktop menu now opens Codex Desktop. `connect-gui` installs a backed-up managed MCP block in shared Codex configuration without changing model defaults or restarting chats. Terminal remains a reserve. Each new transport receives a separate scoped actor; signed native grants pin that exact executor. A private recovery envelope restores stored deliveries after disconnection, rotates the capability and fences the old connection. Missing capability requires owner-confirmed delivery reassignment, never repeated execution.
+
+Natural read-only consultation requests use owner-preauthorized categories and private native chat bindings. Bridge returns a finite native-host tool plan; the initiating agent must actually have those host tools. Unsupported endpoints are blocked. The complete automatic Codex/ChatGPT/Avdey cycle and graphical hot reload are not claimed. See [the detailed capability matrix](NATIVE-INTEGRATION-REVIEW.md).

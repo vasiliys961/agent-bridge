@@ -8,6 +8,8 @@ The local MVP permits deterministic mock adapters and owner-approved arithmetic/
 
 Run `npm ci --ignore-scripts`, `npm run typecheck`, and `npm test` for changes. Tests use disposable synthetic projects; the HTTP integration test binds an ephemeral loopback port. Never disable these tests to conceal a sandbox restriction. Use the appropriate isolated execution permission when required.
 
+Owner-preauthorized read-only consultations may use available native host tools and registered private chat bindings. Never claim that an unavailable native adapter or queued message proves wake-up, delivery or a model answer. Do not send new tasks to Dot or Grok during this review. Keep recovery envelopes private; let the initiating agent handle identifiers without requiring user copies or terminal commands.
+
 Runtime credentials, SQLite files, task snapshots and memory belong outside this public repository. Never commit or publish launch links containing access keys. Keep project-local MCP settings ignored and credentials in private files. Label mocks, native caller-reported model metadata and independently observed CLI evidence distinctly. GitHub is public: parse only owner-bound, strictly numeric synthetic proposals, never commands or grants. See `docs/NATIVE-CHATS.md` and `docs/LOCAL-MVP.md` for current capabilities and limits.
 
 Participants: owner, chatgpt, dot, codex, grok, cursor.

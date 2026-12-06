@@ -10,13 +10,14 @@ import {startServer} from './server.ts';
 import {rpc} from './rpc.ts';
 import {serveMCP} from './mcp.ts';
 import {privateFile} from './security.ts';
-import {installCodex,writeCodexProfile,nativeLaunch} from './connect.ts';
+import {installCodex,writeCodexProfile,nativeLaunch,installGraphicalMCP,codexBinary} from './connect.ts';
 import {lockServer} from './server-lock.ts';
 import {execFileSync} from 'node:child_process';
 import {serviceStatus,stopService} from './control.ts';
 import {addProject} from './projects.ts';
 import {installDesktop,shellQuote} from './desktop.ts';
 import {publishNumericReceipt} from './github-cli.ts';
+import {probeGraphicalHost} from './codex-host.ts';
 
 const help=`Agent Bridge — native-chat tools and optional local control room
 
@@ -29,6 +30,8 @@ const help=`Agent Bridge — native-chat tools and optional local control room
   npm run bridge -- project-add --project-root <directory> Register without modifying project files
   npm run bridge -- project-new --project-root <new-directory> Create an empty isolated project
   npm run bridge -- native-command --project <id> Print launch command for native Codex with MCP
+  npm run bridge -- connect-gui --project <id>    Shared Desktop / Codex IDE MCP; no active restart
+  npm run bridge -- probe-gui                    Read-only existing host check; never starts daemon
   npm run bridge -- connect-codex --project-root <directory> Install project-scoped MCP
   npm run bridge -- approve --project <id> --task <id> Approve exact task without the web UI
   npm run bridge -- serve --state-dir <directory> Existing private state; no default time limit
@@ -44,20 +47,23 @@ Use the one-time local launch link in your terminal; do not share its access key
 export async function main(){
  const {values:v,positionals}=parseArgs({allowPositionals:true,options:{'state-dir':{type:'string'},'token-file':{type:'string'},'project-root':{type:'string'},project:{type:'string'},task:{type:'string'},profile:{type:'string'},reason:{type:'string'},name:{type:'string'},port:{type:'string'},duration:{type:'string'},method:{type:'string'},input:{type:'string'},open:{type:'boolean'},rotate:{type:'boolean'},help:{type:'boolean'}}});
  const command=positionals[0]??'help';if(v.help||command==='help'){process.stdout.write(help);return;}
- invariant(['demo','serve','start','stop','restart','open','service-status','status','rpc','mcp','connect-codex','approve','install-desktop','project-add','project-new','project-menu','native-command','emergency-stop','resume','github-publish'].includes(command),'COMMAND','Неизвестная команда');
+ invariant(['demo','serve','start','stop','restart','open','service-status','status','rpc','mcp','connect-codex','connect-gui','probe-gui','approve','install-desktop','project-add','project-new','project-menu','native-command','desktop-command','emergency-stop','resume','github-publish'].includes(command),'COMMAND','Неизвестная команда');
  const dir=resolve(v['state-dir']??(command==='demo'?mkdtempSync(join(tmpdir(),'agent-bridge-demo-')):join(homedir(),'.local/share/agent-bridge'))),b=new Bridge(dir);
  try{
   if(command==='mcp'){invariant(v['token-file']||process.env.AGENT_BRIDGE_TOKEN,'TOKEN','MCP требует отдельный ключ участника');const token=v['token-file']?readFileSync(v['token-file'],'utf8').trim():process.env.AGENT_BRIDGE_TOKEN;await serveMCP(b,b.authenticate(token),v.project);return;}
   const token=v['token-file']?readFileSync(v['token-file'],'utf8').trim():process.env.AGENT_BRIDGE_TOKEN??readFileSync(join(dir,'owner.token'),'utf8'),p=b.authenticate(token);
   if(command==='status'){process.stdout.write(JSON.stringify(b.status(p),null,2)+'\n');return;}
+  if(command==='probe-gui'){invariant(p.owner,'OWNER_REQUIRED','Только владелец');process.stdout.write(JSON.stringify(await probeGraphicalHost(v['project-root']??process.cwd()))+'\n');return;}
   if(command==='project-add'||command==='project-new'){process.stdout.write(JSON.stringify(addProject(b,p,str(v['project-root'],'project-root',1000),v.name,command==='project-new'))+'\n');return;}
   if(command==='project-menu'){invariant(p.owner,'OWNER_REQUIRED','Только владелец');process.stdout.write(b.listProjects(p).map(x=>x.name.replace(/[\r\n\t]/g,' ')+' — '+x.id).join('\n')+'\n');return;}
   if(command==='install-desktop'){invariant(p.owner,'OWNER_REQUIRED','Только владелец');process.stdout.write(JSON.stringify(installDesktop(dir),null,2)+'\n');return;}
   if(command==='emergency-stop'||command==='resume'){process.stdout.write(JSON.stringify(command==='resume'?b.resume(p):b.stop(p))+'\n');return;}
-  if(command==='connect-codex'||command==='native-command'){
-   const root=command==='native-command'?b.project(p,str(v.project,'project',100)).root:v['project-root']??process.cwd();
+  if(command==='desktop-command'){invariant(p.owner,'OWNER_REQUIRED','Только владелец');const root=b.project(p,str(v.project,'project',100)).root;process.stdout.write([codexBinary(),'app',root].map(shellQuote).join(' ')+'\n');return;}
+  if(command==='connect-codex'||command==='native-command'||command==='connect-gui'){
+   const root=(command==='native-command'||command==='connect-gui'&&v.project)?b.project(p,str(v.project,'project',100)).root:v['project-root']??process.cwd();
    if(v.profile&&v.profile!=='codex-medium')str(v.reason,'reason',2000);
    const connected=installCodex(b,p,root,v.project,{profile:v.profile,reason:v.reason,rotate:v.rotate,localConfig:command==='connect-codex'}),name=command==='native-command'?'agent-bridge-'+connected.projectId.slice(0,8)+'-'+connected.clientProfile.replace('codex-',''):'agent-bridge',profile=writeCodexProfile(connected,{name});
+   if(command==='connect-gui'){process.stdout.write(JSON.stringify(installGraphicalMCP(connected),null,2)+'\n');return;}
    if(command==='native-command')process.stdout.write(nativeLaunch(connected,profile.name,root).map(shellQuote).join(' ')+'\n');
    else process.stdout.write(JSON.stringify({projectId:connected.projectId,config:connected.config,profile,stateDir:connected.stateDir,nativeProviderStarted:false},null,2)+'\n');return;
   }

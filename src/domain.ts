@@ -2,8 +2,8 @@ export const modes = ['automatic', 'economy', 'recommend', 'manual', 'maximum', 
 export type Mode = typeof modes[number];
 export type TaskState = 'proposed' | 'queued' | 'running' | 'uncertain' | 'review' | 'completed' | 'failed' | 'cancelled' | 'handed_off';
 export type AttemptState = 'PREPARED' | 'LAUNCHING' | 'RUNNING' | 'UNKNOWN' | 'RESULT_RECEIVED' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
-export type Scope = 'submit' | 'execute' | 'memory' | 'receive';
-export interface Principal { id:string; owner:boolean; agent:string|null; projects:string[]; scopes:Scope[]; profile?:string }
+export type Scope = 'submit' | 'execute' | 'memory' | 'receive' | 'connect' | 'context';
+export interface Principal { id:string; owner:boolean; agent:string|null; projects:string[]; scopes:Scope[]; profile?:string; sessionScopes?:Scope[]; managedSession?:boolean; hostContext?:string; transport?:{id:string;generation:number} }
 export interface Profile { id:string; agent:string; model:string; effort:string|null; role:string; externalPaid:boolean; rank:number }
 export interface Policy { allowedProfiles:string[]; maxRunsPerDay:number; dailyBudgetMicros:number; maxTaskMicros:number; maxHops:number; maxParallel:number; leaseSeconds:number; maxAttempts:number }
 export interface Project { id:string; name:string; root:string; gitDir:string|null; policy:Policy; createdAt:number }
@@ -13,6 +13,7 @@ export interface TaskSpec {
   profile:string; baseCommit:string|null; rulesHash:string; memoryVersion:number;
   operation:'sum'|'sort'|'echo'|'report'; input:number[]; delayMs:number;
   execution?:'mock'|'session';
+  executorPrincipal?:string|null;
   sessionId:string; originPrincipal:string; parentId:string|null; rootId:string; hops:number;
 }
 export interface Task extends TaskSpec { state:TaskState; reason:string; createdAt:number; updatedAt:number; hash:string }

@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 const profileNames={'codex-medium':'Codex Medium','codex-high':'Codex High','codex-xhigh':'Codex Extra High',chatgpt:'ChatGPT',dot:'Авдей / Dots','grok-high':'Grok 4.7 High',cursor:'Cursor Agent'};
 const stateNames={proposed:'Маршрут предложен',queued:'Разрешено',running:'Выполняется',uncertain:'Исход неизвестен',review:'На проверке',completed:'Завершено',failed:'Ошибка',cancelled:'Отменено',handed_off:'Передано'};
-const state={token:'',status:null,projectId:null,sessions:new Map(),tasks:[],memory:null,results:new Map(),view:'tasks',actor:null,draftId:crypto.randomUUID(),busy:new Set()};
+const state={token:'',status:null,projectId:null,sessions:new Map(),tasks:[],memory:null,results:new Map(),view:'tasks',actor:null,draftId:crypto.randomUUID(),busy:new Set(),chatSessions:[]};
 let noticeTimer;
 function notice(text,error=false){const n=$('notification');n.textContent=text;n.classList.toggle('error',error);n.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>n.hidden=true,6500);}
 async function call(method,params={}){const res=await fetch('/api/rpc',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+state.token},body:JSON.stringify({method,params})});const data=await res.json();if(!data.ok)throw new Error(data.error.message);return data.result;}
@@ -23,7 +23,7 @@ async function refresh(){
  const project=state.status.projects.find(p=>p.id===state.projectId);$('workspace').hidden=!project;if(!project)return;
  $('project-title').textContent=project.name;$('project-subtitle').textContent='Локальный проект · самостоятельное разрешение для каждого запуска';
  if(!state.sessions.has(project.id)){const s=await call('session.register',{projectId:project.id,label:'Веб-интерфейс владельца'});state.sessions.set(project.id,s.id);}
- const [tasks,memory]=await Promise.all([call('task.list',{projectId:project.id}),call('memory.get',{projectId:project.id})]);state.tasks=tasks;state.memory=memory;
+ const [tasks,memory,chats]=await Promise.all([call('task.list',{projectId:project.id}),call('memory.get',{projectId:project.id}),call('session.list',{projectId:project.id})]);state.tasks=tasks;state.memory=memory;state.chatSessions=chats;
  const attempts=state.status.attempts.filter(a=>a.projectId===project.id),today=new Date().toISOString().slice(0,10),daily=attempts.filter(a=>new Date(a.createdAt).toISOString().slice(0,10)===today);
  $('metric-completed').textContent=tasks.filter(t=>t.state==='completed').length;$('metric-runs').textContent=daily.length+' / '+project.policy.maxRunsPerDay;$('metric-cost').textContent=daily.some(a=>a.costMicros===null)?'не измерен':money(daily.reduce((s,a)=>s+(a.costMicros??0),0));
  $('create-task').disabled=state.status.stopped;
@@ -59,7 +59,13 @@ function renderTasks(){
   }
   if(task.state==='uncertain'){
    const attempt=state.status.attempts.filter(a=>a.taskId===task.id&&a.state==='UNKNOWN').at(-1);
-   if(attempt)actions.append(action('Зафиксировать сверку',async()=>{const evidence=window.prompt('Укажите подтверждение завершения старой попытки. Это ручная запись владельца; автоматического повтора не будет.');if(evidence?.trim())await invoke('attempt.reconcile',{attemptId:attempt.id,evidence,costMicros:0});}));
+   if(attempt)actions.append(action('Зафиксировать сверку',async()=>{const evidence=window.prompt('Укажите подтверждение завершения старой попытки. Это ручная запись владельца; автоматического повтора не будет.');if(evidence?.trim())await invoke('attempt.reconcile',{attemptId:attempt.id,evidence,costMicros:task.execution==='session'?null:0});}));
+  }
+  if(task.execution==='session'&&task.state==='completed'&&result){
+   const recipient=el('select');recipient.setAttribute('aria-label','Новый родной чат для сохранённого результата');recipient.append(el('option','Восстановить доставку в чат…'));
+   for(const chat of state.chatSessions){const option=el('option',chat.label+' · '+(profileNames[chat.profile]??chat.agent)+(chat.connected?' · подключён':''));option.value=chat.id;recipient.append(option);}
+   const transfer=action('Подтвердить перенос доставки',async()=>{if(recipient.selectedIndex===0)return;const target=state.chatSessions.find(x=>x.id===recipient.value);if(!window.confirm('Передать сохранённый результат в «'+target.label+'»? Задача повторно выполняться не будет. Используйте только при утрате исходной привязки.'))return;await invoke('delivery.reassign',{targetSession:target.id,note:'Владелец выбрал получателя в диспетчерской и подтвердил перенос сохранённой доставки'});notice('Доставка переназначена. Получите результат в выбранном чате.');});
+   actions.append(recipient,transfer);
   }
   if(task.mode==='council')card.append(el('p','Консилиум сохранён как план. Независимые заключения требуют отдельных ограниченных запусков.','context'));
   if(actions.children.length)card.append(actions);list.append(card);

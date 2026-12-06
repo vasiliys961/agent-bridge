@@ -35,15 +35,15 @@ export function installCodex(b:Bridge,owner:Principal,rootInput:string,projectId
  if(previous.includes(start)){const a=previous.indexOf(start),z=previous.indexOf(end,a);invariant(z>=0&&previous.indexOf(start,a+1)<0,'CONFIG','Нужно вручную проверить конфликтующий блок Agent Bridge');preserved=previous.slice(0,a)+previous.slice(z+end.length);}
  invariant(!/^\s*\[mcp_servers\.agent_bridge(?:\]|\.)/m.test(preserved),'CONFIG','В проекте уже есть другая конфигурация agent_bridge; она не перезаписана');
  const clientProfile=options.profile??'codex-medium';invariant(['codex-medium','codex-high','codex-xhigh'].includes(clientProfile),'PROFILE','Неподдерживаемый профиль Codex');
- const clients=privateDir(join(b.dir,'clients')),keyId='codex-'+digest(root).slice(0,16)+(clientProfile==='codex-medium'?'':'-'+clientProfile),metadata=join(clients,keyId+'.json'),tokenFile=join(clients,keyId+'.token');
+ const clients=privateDir(join(b.dir,'clients')),keyId='codex-'+digest(root).slice(0,16)+(clientProfile==='codex-medium'?'':'-'+clientProfile)+'-sessions-v2',metadata=join(clients,keyId+'.json'),tokenFile=join(clients,keyId+'.token');
  // Reopening a project must not invalidate credentials in its active chats.
  let principal;
  if(existsSync(metadata)&&existsSync(tokenFile)){
   const old=JSON.parse(readFileSync(metadata,'utf8'));
-  try{const candidate=b.authenticate(readFileSync(tokenFile,'utf8').trim());if(candidate.id===old.actorId&&candidate.agent==='codex'&&candidate.projects.length===1&&candidate.projects[0]===project.id&&(candidate.profile??'codex-medium')===clientProfile&&['submit','execute','memory','receive'].every(s=>candidate.scopes.includes(s as any)))principal=candidate;}catch{}
+  try{const candidate=b.authenticate(readFileSync(tokenFile,'utf8').trim());if(candidate.id===old.actorId&&candidate.agent==='codex'&&candidate.projects.length===1&&candidate.projects[0]===project.id&&(candidate.profile??'codex-medium')===clientProfile&&candidate.scopes.length===1&&candidate.scopes[0]==='connect'&&['submit','execute','memory','receive','context'].every(s=>candidate.sessionScopes?.includes(s as any)))principal=candidate;}catch{}
   if(options.rotate&&principal){b.revokeActor(owner,principal.id);principal=undefined;}
  }
- if(!principal){const issued=b.issueActor(owner,{agent:'codex',profile:clientProfile,projects:[project.id],scopes:['submit','execute','memory','receive']});principal=issued.principal;writeFileSync(privateFile(tokenFile),issued.token);}
+ if(!principal){const issued=b.issueActor(owner,{agent:'codex',profile:clientProfile,projects:[project.id],scopes:['connect'],sessionScopes:['submit','execute','memory','receive','context']});principal=issued.principal;writeFileSync(privateFile(tokenFile),issued.token);}
  const cli=resolve(dirname(fileURLToPath(import.meta.url)),'cli.ts');
  const args=[cli,'mcp','--state-dir',b.dir,'--token-file',tokenFile,'--project',project.id];
  const block=`${start}\n[mcp_servers.agent_bridge]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify(args)}\nstartup_timeout_sec = 20\ntool_timeout_sec = 60\nrequired = true\n${end}\n`;
@@ -64,4 +64,16 @@ export function writeCodexProfile(connected:ReturnType<typeof installCodex>,opti
  const effort=connected.clientProfile.replace('codex-','');
  const body=`${marker}\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = ${JSON.stringify(effort)}\nmodel_provider = "openai"\nforced_login_method = "chatgpt"\n[mcp_servers.agent_bridge]\ncommand = ${JSON.stringify(connected.command)}\nargs = ${JSON.stringify(connected.args)}\nstartup_timeout_sec = 20\ntool_timeout_sec = 60\nrequired = true\n`;
  writeFileSync(privateFile(path),body);return {name,path,launch:['codex','--profile',name,'-C',JSON.parse(readFileSync(connected.metadata,'utf8')).root]};
+}
+
+export function installGraphicalMCP(connected:ReturnType<typeof installCodex>,options:{directory?:string}={}){
+ const directory=resolve(options.directory??process.env.CODEX_HOME??join(homedir(),'.codex'));
+ if(!existsSync(directory))privateDir(directory);else invariant(lstatSync(directory).isDirectory()&&!lstatSync(directory).isSymbolicLink(),'PROFILE_DIRECTORY','Недопустимый каталог конфигурации');
+ const config=join(directory,'config.toml'),previous=existsSync(config)?readFileSync(config,'utf8'):'',start='# BEGIN Agent Bridge graphical MCP',end='# END Agent Bridge graphical MCP';let preserved=previous;
+ if(previous.includes(start)){const a=previous.indexOf(start),z=previous.indexOf(end,a);invariant(z>=0&&previous.indexOf(start,a+1)<0,'CONFIG','Конфликт блока графического MCP');preserved=previous.slice(0,a)+previous.slice(z+end.length);}
+ invariant(!/^\s*\[mcp_servers\.agent_bridge(?:\]|\.)/m.test(preserved),'CONFIG','Существующий чужой agent_bridge не перезаписан');
+ let backup:string|null=null;if(previous){backup=join(privateDir(join(connected.stateDir,'config-backups')),'codex-'+Date.now()+'.toml');writeFileSync(privateFile(backup),previous);}
+ const safe=['bridge_session','bridge_resume_session','bridge_status','bridge_projects','bridge_route','bridge_memory','bridge_context','bridge_consult','bridge_consultation','bridge_dispatch_consultation','bridge_confirm_dispatch','bridge_receive_consultation','bridge_get_task','bridge_await_result','bridge_ack_result'];
+ const block=`${start}\n[mcp_servers.agent_bridge]\ncommand = ${JSON.stringify(connected.command)}\nargs = ${JSON.stringify(connected.args)}\nenabled = true\nrequired = false\nstartup_timeout_sec = 20\ntool_timeout_sec = 60\n`+safe.map(name=>`[mcp_servers.agent_bridge.tools.${name}]\napproval_mode = "approve"\n`).join('')+`${end}\n`;
+ writeFileSync(privateFile(config),preserved.trimEnd()+'\n\n'+block);return {config,backup,desktop:true,ideExtension:true,restartedActiveSessions:false,providerStarted:false};
 }

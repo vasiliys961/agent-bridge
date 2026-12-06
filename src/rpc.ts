@@ -3,10 +3,20 @@ import {BridgeError,int,object,str} from './domain.ts';
 import type {Principal,TestResult} from './domain.ts';
 import {runOnce} from './runner.ts';
 import {recommendRoute} from './router.ts';
+import {Consultations} from './consultations.ts';
+import {projectContext} from './context.ts';
 export async function rpc(b:Bridge,p:Principal,method:string,raw:unknown={},signal?:AbortSignal):Promise<unknown>{
  const v=object(raw),project=()=>str(v.projectId,'projectId',100),task=()=>str(v.taskId,'taskId',100);
  switch(method){
   case 'status':return b.status(p);
+  case 'consultation.configure':return new Consultations(b).configure(p,project(),v);
+  case 'consultation.bind':return new Consultations(b).bind(p,project(),v);
+  case 'consultation.create':return new Consultations(b).create(p,project(),v);
+  case 'consultation.begin':return new Consultations(b).begin(p,project(),str(v.consultationId,'consultationId',100));
+  case 'consultation.get':return new Consultations(b).get(p,project(),str(v.consultationId,'consultationId',100));
+  case 'consultation.receipt':return new Consultations(b).receipt(p,project(),str(v.consultationId,'consultationId',100),v);
+  case 'consultation.reply':return new Consultations(b).reply(p,project(),str(v.consultationId,'consultationId',100),v);
+  case 'project.context':return projectContext(b,p,project(),v.files);
   case 'project.register':return b.registerProject(p,v);
   case 'project.policy':return b.updatePolicy(p,project(),v.policy);
   case 'project.relocate':return b.relocateProject(p,project(),str(v.root,'root',1000));
@@ -16,10 +26,11 @@ export async function rpc(b:Bridge,p:Principal,method:string,raw:unknown={},sign
   case 'actor.issue':return b.issueActor(p,v);
   case 'actor.revoke':return b.revokeActor(p,str(v.actorId,'actorId',100));
   case 'session.register':return b.registerSession(p,project(),str(v.label??'Локальная сессия','label',100));
+  case 'session.list':return b.ownerSessions(p,project());
   case 'task.create':return b.createTask(p,project(),v);
   case 'task.list':return b.listTasks(p,project());
   case 'task.get':return {task:b.task(p,project(),task()),result:b.result(p,project(),task())};
-  case 'task.approve':return b.approve(p,project(),task(),{ttlSeconds:v.ttlSeconds===undefined?undefined:int(v.ttlSeconds,'ttlSeconds',1,300),maxCostMicros:v.maxCostMicros===undefined?undefined:int(v.maxCostMicros,'maxCostMicros')});
+  case 'task.approve':return b.approve(p,project(),task(),{ttlSeconds:v.ttlSeconds===undefined?undefined:int(v.ttlSeconds,'ttlSeconds',1,300),maxCostMicros:v.maxCostMicros===undefined?undefined:int(v.maxCostMicros,'maxCostMicros'),executorPrincipal:v.executorPrincipal===undefined?undefined:str(v.executorPrincipal,'executorPrincipal',100)});
   case 'task.claim':return b.claim(p,project(),str(v.grantId,'grantId',100));
   case 'attempt.transition':return b.transition(p,project(),str(v.attemptId,'attemptId',100),int(v.fence,'fence',1),v.state==='LAUNCHING'?'LAUNCHING':v.state==='RUNNING'?'RUNNING':(()=>{throw new BridgeError('STATE','Недопустимое состояние');})());
   case 'attempt.heartbeat':return b.heartbeat(p,project(),str(v.attemptId,'attemptId',100),int(v.fence,'fence',1));
@@ -34,6 +45,7 @@ export async function rpc(b:Bridge,p:Principal,method:string,raw:unknown={},sign
   case 'memory.accept':return b.acceptMemory(p,project(),str(v.noteId,'noteId',100));
   case 'delivery.receive':return b.deliveries(p,project(),str(v.sessionId,'sessionId',100));
   case 'delivery.ack':return b.acknowledgeDelivery(p,project(),str(v.sessionId,'sessionId',100),str(v.deliveryId,'deliveryId',100));
+  case 'delivery.reassign':return b.reassignDelivery(p,project(),task(),str(v.targetSession,'targetSession',100),str(v.note,'note',2000));
   case 'stop':return b.stop(p);
   case 'resume':return b.resume(p);
   default:throw new BridgeError('METHOD','Операция не поддерживается',404);

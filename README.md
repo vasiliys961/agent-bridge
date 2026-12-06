@@ -6,9 +6,13 @@ Local, permission-controlled coordination for independent development agents. **
 
 **Real Codex over local MCP has been verified.** A native Codex session can create an owner-approved arithmetic/sort/echo task, compute it itself, receive the independently checked result and acknowledge it in that same session. Mock adapters remain explicitly labeled. Bridge does not launch extra models or use paid provider keys. No Relay or permanent worker is installed.
 
+## Native conversations in version 0.5
+
+Per-chat identities, private reconnect capabilities, exact executor grants, scoped memory/context reads and verified GitHub publication provenance address the independent review. Owner-preauthorized read-only consultations accept natural requests and produce a bounded native-host dispatch plan. Actual delivery requires the corresponding native host tools; local stdio alone cannot reach cloud chats. The full Codex ↔ ChatGPT ↔ Avdey automatic cycle remains unverified. See the [integration review and capability matrix](docs/NATIVE-INTEGRATION-REVIEW.md).
+
 ## Daily use on Mac
 
-Install the menu once with `npm run bridge -- install-desktop`. Open **Agent Bridge.app** on the Desktop to choose a project and native Codex chat, manage the optional control room, or stop tasks. Autostart is prepared but disabled. [Краткая инструкция на русском](README-RU.md).
+Install the menu once with `npm run bridge -- install-desktop`. Open **Agent Bridge.app** on the Desktop to choose **Открыть Codex Desktop** and a project, manage the optional control room, or stop tasks. Autostart is prepared but disabled. [Краткая инструкция на русском](README-RU.md).
 
 Text tasks use a native-session report with mandatory owner review. Bridge coordinates the existing chat; it does not provide an OS sandbox or automatically execute repository commands.
 
@@ -21,7 +25,7 @@ npm run bridge -- connect-codex --project-root "$PWD"
 codex --no-daemon --profile agent-bridge
 ```
 
-Setup creates a selectable Codex profile and project-local MCP settings, with private scoped keys outside the repository. Existing global defaults and other projects are preserved. The web server is not needed for this MCP path. See [native-chat setup and workflow](docs/NATIVE-CHATS.md).
+Setup creates a selectable Codex profile and project-local MCP settings, with private scoped keys outside the repository. Existing global defaults and other projects are preserved. `connect-gui --project ID` additionally installs the managed shared MCP block for Desktop and the Codex IDE extension, backing up existing configuration without restarting active chats. The web server is not needed for this MCP path. See [native-chat setup and workflow](docs/NATIVE-CHATS.md).
 
 ChatGPT and Dots can use their existing GitHub connectors to submit public-safe synthetic proposals in the bound [Issue 4](https://github.com/vasiliys961/agent-bridge/issues/4). Codex reads them through MCP and prepares a safe result receipt. An explicit owner `github-publish` command can publish a validated numeric receipt with a durable no-blind-retry outbox. A reply still needs to be read in the original cloud chat; an Issue does not automatically wake that chat.
 
