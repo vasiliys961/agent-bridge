@@ -11,7 +11,7 @@ import type {CodexPeer} from './codex-protocol.ts';
 
 export interface Source {workspace:string;channel:string;thread:string;message:string;author:string}
 interface Binding {actor:string;workspace:string;channel:string;authors:string[]}
-interface Job {id:string;projectId:string;principal:string;source:Source;sourceHash:string;taskId:string;taskHash:string;epoch:number;expiresAt:number;state:string;delivery:string;receipt?:string}
+interface Job {id:string;projectId:string;principal:string;source:Source;sourceHash:string;taskId:string;taskHash:string;epoch:number;expiresAt:number;state:string;delivery:string;error?:{code:string;stage:string;modelStarted:boolean};receipt?:string}
 /** Finite inbox and durable outbox. Native Slack hosts import observations, not execution authority. */
 export class ExecutionInbox {
  readonly b:Bridge;
@@ -63,7 +63,7 @@ export class ExecutionInbox {
   if(j.principal!=='owner'){const actor=this.b.db.prepare('SELECT data FROM actors WHERE id=? AND revoked=0').get(j.principal),binding=this.b.db.prepare('SELECT data FROM execution_bindings WHERE project_id=? AND actor=?').get(projectId,j.principal);invariant(actor&&binding,'SOURCE_PERMISSION','Разрешение источника отозвано');const allowed=JSON.parse(String(binding.data)) as Binding;invariant(allowed.workspace===j.source.workspace&&allowed.channel===j.source.channel&&allowed.authors.includes(j.source.author),'SOURCE_PERMISSION','Маршрут источника изменён');this.b.requireScope(JSON.parse(String(actor.data)),projectId,'submit');}
   j.state='STARTING';this.b.transaction(()=>{invariant(j.epoch===this.epoch(),'STALE_APPROVAL','Разрешение отозвано остановкой');const claim=this.b.db.prepare("UPDATE execution_jobs SET data=? WHERE id=? AND json_extract(data,'$.state')='PENDING'").run(canonical(j),j.id);invariant(claim.changes===1,'LAUNCH_REPLAY','Запуск уже подтверждён другим процессом');}); // Durable cross-process CAS before the first await.
   try{await launchApprovedNumeric(this.b,p,{projectId,taskId:j.taskId,expectedHash:j.taskHash,expectedEpoch:j.epoch,confirmSubscriptionRun:true},connect,signal);j.state='COMPLETED';j.delivery='PENDING';this.save(j);return this.get(p,projectId,id);}
-  catch(e){const exists=this.b.db.prepare("SELECT name FROM sqlite_master WHERE name='appserver_launches'").get();const row=exists?this.b.db.prepare('SELECT state FROM appserver_launches WHERE task_id=?').get(j.taskId):undefined;if(row?.state==='COMPLETED'){j.state='COMPLETED';j.delivery='PENDING';this.save(j);return this.get(p,projectId,id);}j.state=row?.state==='UNKNOWN'?'UNKNOWN':'FAILED';this.save(j);throw e;}
+  catch(e){const exists=this.b.db.prepare("SELECT name FROM sqlite_master WHERE name='appserver_launches'").get();const row=exists?this.b.db.prepare('SELECT state,data FROM appserver_launches WHERE task_id=?').get(j.taskId):undefined;if(row?.state==='COMPLETED'){j.state='COMPLETED';j.delivery='PENDING';this.save(j);return this.get(p,projectId,id);}j.state=row?.state==='UNKNOWN'?'UNKNOWN':'FAILED';j.error=row?JSON.parse(String(row.data)).error:{code:e instanceof Error&&'code' in e?String(e.code):'APP_SERVER_FAILED',stage:'approval',modelStarted:false};this.save(j);throw e;}
  }
  returnPlan(p:Principal,projectId:string,id:string){
   const j=this.get(p,projectId,id);invariant(j.state==='COMPLETED'&&j.delivery==='PENDING','DELIVERY','Нет безопасной новой доставки');

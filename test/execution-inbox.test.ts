@@ -23,7 +23,7 @@ function fixture(t: any){
     case 'config/read':return {config:unsafeConfig?{...pilotConfig,features:{...pilotConfig.features,shell_tool:true}}:pilotConfig};
     case 'account/read':return {account:{type:account}};
     case 'account/rateLimits/read':return {rateLimits:{primary:{usedPercent:used}}};
-    case 'thread/start':return {thread:{id:'exact-chat'}};
+    case 'thread/start':return {thread:{id:'exact-chat',status:{type:active?'active':'idle'}},cwd:root,model:'gpt-6.2-sol',modelProvider:'openai',sandbox:{type:'readOnly'}};
     case 'thread/read':return {thread:{id:'exact-chat',cwd:root,modelProvider:'openai',status:{type:active?'active':'idle'}}};
     case 'thread/resume':return {thread:{id:'exact-chat',status:{type:'idle'}},cwd:root,model:'gpt-6.2-sol',modelProvider:'openai',sandbox:{type:'readOnly'}};
     case 'turn/start':
@@ -104,7 +104,7 @@ test('concurrent jobs cannot share a Codex chat; emergency stop interrupts only 
 test('next separately confirmed task resumes the saved exact chat without starting another chat',async t=>{
  const f=fixture(t),a=f.inbox.propose(f.chatgpt,f.project.id,f.proposal());await f.inbox.launch(f.owner,f.project.id,a.id,a.taskHash,true,f.connect);
  const b=f.inbox.propose(f.dot,f.project.id,f.proposal(1));await f.inbox.launch(f.owner,f.project.id,b.id,b.taskHash,true,f.connect);
- assert.equal(f.calls.filter(x=>x.method==='thread/start').length,1);assert.equal(f.calls.filter(x=>x.method==='thread/resume').length,2);
+ assert.equal(f.calls.filter(x=>x.method==='thread/start').length,1);assert.equal(f.calls.filter(x=>x.method==='thread/resume').length,1);
 });
 
 test('HTTP owner button uses the same guarded launch route; no owner authority for an agent',async t=>{
@@ -138,4 +138,19 @@ test('collecting a result during final process cleanup cannot reset an already-i
  const f=fixture(t),j=f.inbox.propose(f.chatgpt,f.project.id,f.proposal());let collected=false;
  const connect=async(home:string,root:string)=>{const peer=await f.connect(home,root);return {...peer,close:async()=>{if(!collected&&f.b.task(f.owner,f.project.id,j.taskId).state==='completed'){collected=true;f.inbox.returnPlan(f.chatgpt,f.project.id,j.id);}await peer.close();}};};
  const completed=await f.inbox.launch(f.owner,f.project.id,j.id,j.taskHash,true,connect);assert.equal(collected,true);assert.equal(completed.state,'COMPLETED');assert.equal(completed.delivery,'UNKNOWN');assert.throws(()=>f.inbox.returnPlan(f.chatgpt,f.project.id,j.id));assert.equal(f.calls.filter(c=>c.method==='turn/start').length,1);
+});
+
+test('first turn never disconnects or resumes an unmaterialized empty chat; later jobs still resume exactly',async t=>{
+ const f=fixture(t),j=f.inbox.propose(f.chatgpt,f.project.id,f.proposal());let connections=0,closes=0;
+ const connect=async(home:string,root:string)=>{connections++;const peer=await f.connect(home,root);return {...peer,close:async()=>{closes++;await peer.close();},request:async(method:string,params?:unknown)=>{if(method==='turn/start'){assert.equal(connections,1,'No reconnect before the first turn');assert.equal(closes,0,'Empty chat must remain loaded');}if(method==='thread/read'||method==='thread/resume')throw Error('Empty chat is not persisted before its first turn');return peer.request(method,params);}};};
+ await f.inbox.launch(f.owner,f.project.id,j.id,j.taskHash,true,connect);assert.equal(closes,1);assert.equal(f.calls.filter(x=>x.method==='turn/start').length,1);
+});
+
+test('pre-turn failure retains a safe diagnostic and removes only the newly created empty binding',async t=>{
+ const f=fixture(t),j=f.inbox.propose(f.chatgpt,f.project.id,f.proposal());
+ // Simulate a local grant failure after thread creation, without permitting a model request.
+ const original=f.b.approve.bind(f.b);f.b.approve=()=>{throw Object.assign(new Error('private details must not enter UI'),{code:'TEST'});};
+ await assert.rejects(()=>f.inbox.launch(f.owner,f.project.id,j.id,j.taskHash,true,f.connect));f.b.approve=original;
+ const failed=f.inbox.get(f.chatgpt,f.project.id,j.id);assert.equal(failed.error?.stage,'grant');assert.equal(failed.error?.modelStarted,false);assert.doesNotMatch(JSON.stringify(failed),/private details/);
+ const {existsSync}=await import('node:fs');assert.equal(existsSync(join(f.b.dir,'app-server',f.project.id,'thread.json')),false);assert.equal(f.calls.filter(x=>x.method==='turn/start').length,0);
 });

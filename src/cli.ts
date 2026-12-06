@@ -45,7 +45,7 @@ without this web server. No daemon, schedule, cloud Relay or provider API is sta
 Use the one-time local launch link in your terminal; do not share its access key.
 `;
 export async function main(){
- const {values:v,positionals}=parseArgs({allowPositionals:true,options:{'state-dir':{type:'string'},'token-file':{type:'string'},'project-root':{type:'string'},project:{type:'string'},task:{type:'string'},profile:{type:'string'},reason:{type:'string'},name:{type:'string'},port:{type:'string'},duration:{type:'string'},method:{type:'string'},input:{type:'string'},open:{type:'boolean'},rotate:{type:'boolean'},help:{type:'boolean'}}});
+ const {values:v,positionals}=parseArgs({allowPositionals:true,options:{'state-dir':{type:'string'},'token-file':{type:'string'},'project-root':{type:'string'},project:{type:'string'},task:{type:'string'},profile:{type:'string'},reason:{type:'string'},name:{type:'string'},port:{type:'string'},duration:{type:'string'},method:{type:'string'},input:{type:'string'},open:{type:'boolean'},'inbox-only':{type:'boolean'},rotate:{type:'boolean'},help:{type:'boolean'}}});
  const command=positionals[0]??'help';if(v.help||command==='help'){process.stdout.write(help);return;}
  invariant(['demo','serve','start','stop','restart','open','service-status','status','rpc','mcp','connect-codex','connect-gui','probe-gui','approve','install-desktop','project-add','project-new','project-menu','native-command','desktop-command','emergency-stop','resume','github-publish'].includes(command),'COMMAND','Неизвестная команда');
  const dir=resolve(v['state-dir']??(command==='demo'?mkdtempSync(join(tmpdir(),'agent-bridge-demo-')):join(homedir(),'.local/share/agent-bridge'))),b=new Bridge(dir);
@@ -83,7 +83,7 @@ export async function main(){
   // Local-only launch capability. Fragment is never sent in HTTP requests; the UI removes it immediately.
   process.stdout.write(`Agent Bridge: ${handle.url}/#key=${token}\nPrivate state: ${dir}\n${duration===undefined?'Foreground session: until explicit stop.':`Time limit: ${duration}s.`} Ctrl+C or bridge stop ends this server.\n`);
   writeFileSync(privateFile(join(dir,'server.json')),JSON.stringify({url:handle.url,instance:handle.instance,pid:process.pid,durationSeconds:duration??null,providerAPIEnabled:false}));
-  if(v.open)execFileSync('/usr/bin/open',[handle.url+'/#key='+token]);
+  if(v.open)execFileSync('/usr/bin/open',[handle.url+(v['inbox-only']?'/?view=execution':'/')+'#key='+token]);
   const stop=()=>void handle.close();process.once('SIGINT',stop);process.once('SIGTERM',stop);
   try{await once(handle.server,'close');await handle.close();}finally{process.off('SIGINT',stop);process.off('SIGTERM',stop);unlock();if(existsSync(join(dir,'server.json'))){const current=JSON.parse(readFileSync(join(dir,'server.json'),'utf8'));if(current.pid===process.pid)unlinkSync(join(dir,'server.json'));}}
  }finally{b.close();}
