@@ -21,7 +21,8 @@ export async function startServer(bridge:Bridge,options:{port?:number;durationSe
    invariant(req.headers.host===host,'HOST','Недопустимый Host',403);
    if(req.headers.origin)invariant(req.headers.origin===origin,'ORIGIN','Запрос с другого сайта запрещён',403);
    if(req.method==='GET'&&req.url?.startsWith('/api/identity?')){const challenge=new URL(req.url,origin).searchParams.get('challenge');invariant(challenge&&/^[a-f0-9]{64}$/.test(challenge),'CHALLENGE','Неверный challenge');json(res,200,{instance,proof:sign(readFileSync(join(bridge.dir,'owner.token'),'utf8'),{instance,challenge})});return;}
-   if(req.method==='GET'&&req.url&&Object.hasOwn(assets,req.url)){const [path,type]=assets[req.url];res.writeHead(200,{'Content-Type':type});res.end(readFileSync(new URL(path,import.meta.url)));return;}
+   const assetPath=new URL(req.url??'/',origin).pathname;
+   if(req.method==='GET'&&Object.hasOwn(assets,assetPath)){const [path,type]=assets[assetPath];res.writeHead(200,{'Content-Type':type});res.end(readFileSync(new URL(path,import.meta.url)));return;}
    invariant(req.method==='POST'&&req.url==='/api/rpc','NOT_FOUND','Маршрут не найден',404);
    const p=bridge.authenticate(req.headers.authorization?.replace(/^Bearer /,''));
    invariant(req.headers['content-type']?.split(';')[0]==='application/json','CONTENT_TYPE','Ожидается application/json',415);

@@ -21,6 +21,7 @@ test('HTTP auth, origin, execution, validation and session receipt form a comple
  const hostileHostStatus=await new Promise<number>((resolve,reject)=>{const req=httpRequest(server.url+'/api/rpc',{method:'POST',headers:{Host:'evil.example','Content-Type':'application/json',Authorization:'Bearer '+token}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode!));});req.on('error',reject);req.setTimeout(5000,()=>req.destroy(new Error('Host check timeout')));req.end(JSON.stringify({method:'status'}));});
  assert.equal(hostileHostStatus,403);
  assert.equal((await fetch(server.url+'/../owner.token')).status,404);
+ const inboxPage=await fetch(server.url+'/?view=execution');assert.equal(inboxPage.status,200);assert.match(await inboxPage.text(),/task-form/);
  const html=await fetch(server.url);assert.match(html.headers.get('content-security-policy')!,/frame-ancestors 'none'/);assert.match(await html.text(),/Agent Bridge/);
  const call=async(method:string,params:unknown={})=>{const response=await request(method,params),data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data.result;};
  const session=await call('session.register',{projectId:project.id,label:'HTTP initiating session'});
