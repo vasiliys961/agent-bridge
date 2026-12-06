@@ -14,7 +14,16 @@ export function installDesktop(stateDir:string,desktop=join(homedir(),'Desktop')
  const app=join(desktop,'Agent Bridge.app'),marker=join(app,'Contents/Resources/agent-bridge-managed.json');
  if(existsSync(app)){invariant(existsSync(marker)&&JSON.parse(readFileSync(marker,'utf8')).managed==='agent-bridge','DESKTOP_EXISTS','На рабочем столе уже есть чужой Agent Bridge.app');renameSync(app,app+'.previous-'+Date.now());}
  const temp=mkdtempSync(join(tmpdir(),'bridge-launcher-'));
- try{const source=readFileSync(new URL('../packaging/AgentBridge.applescript',import.meta.url),'utf8').replace('__BRIDGE_COMMAND__',appleString(command));writeFileSync(join(temp,'launcher.applescript'),source,{mode:0o600});mkdirSync(desktop,{recursive:true});execFileSync('/usr/bin/osacompile',['-o',app,join(temp,'launcher.applescript')],{timeout:20000});mkdirSync(dirname(marker),{recursive:true});writeFileSync(marker,JSON.stringify({managed:'agent-bridge',root,stateDir}));}finally{rmSync(temp,{recursive:true,force:true});}
+ try{
+  const source=readFileSync(new URL('../packaging/AgentBridge.applescript',import.meta.url),'utf8').replace('__BRIDGE_COMMAND__',appleString(command));writeFileSync(join(temp,'launcher.applescript'),source,{mode:0o600});mkdirSync(desktop,{recursive:true});execFileSync('/usr/bin/osacompile',['-o',app,join(temp,'launcher.applescript')],{timeout:20000});
+  const infoPath=join(app,'Contents/Info.plist'),info=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-',infoPath],{encoding:'utf8'}));
+  info.CFBundleIdentifier='local.agent-bridge.desktop';info.CFBundleVersion='0.4.1';info.CFBundleShortVersionString='0.4.1';
+  for(const key of Object.keys(info))if(key.startsWith('NS')&&key.endsWith('UsageDescription'))delete info[key];
+  info.NSAppleEventsUsageDescription='Agent Bridge открывает отдельное окно Terminal для вашего чата Codex или локальной диспетчерской.';
+  writeFileSync(infoPath,JSON.stringify(info));execFileSync('/usr/bin/plutil',['-convert','xml1',infoPath]);
+  mkdirSync(dirname(marker),{recursive:true});writeFileSync(marker,JSON.stringify({managed:'agent-bridge',root,stateDir}));
+  execFileSync('/usr/bin/codesign',['--force','--sign','-',app],{timeout:20000,stdio:'pipe'});
+ }finally{rmSync(temp,{recursive:true,force:true});}
  // Prepared outside ~/Library/LaunchAgents; never loaded or enabled here.
  const prepared=privateDir(join(stateDir,'prepared')),plist=join(prepared,'local.agent-bridge.plist');
  const xml=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');

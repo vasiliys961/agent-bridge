@@ -36,7 +36,7 @@ export async function serveMCP(b:Bridge,p:Principal,defaultProject?:string){
    const req=object(JSON.parse(raw));id=req.id??null;
    if(!('id'in req))return;
    let result:unknown;
-   if(req.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'agent-bridge-local',version:'0.4.0'},instructions:'Use Bridge from this native chat; the web console is optional. Submit execution=session for a task you will execute yourself. Owner approval is required before bridge_claim_task. Compute the approved operation, complete_task, await_result, then ack_result in this same session. Never loop on pending approval. No grants or extra model/API calls can be issued through these tools.'};
+   if(req.method==='initialize')result={protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'agent-bridge-local',version:'0.4.1'},instructions:'Use Bridge from this native chat; the web console is optional. Submit execution=session for a task you will execute yourself. Owner approval is required before bridge_claim_task. Compute the approved operation, complete_task, await_result, then ack_result in this same session. Never loop on pending approval. No grants or extra model/API calls can be issued through these tools.'};
    else if(req.method==='ping')result={};
    else if(req.method==='tools/list')result={tools};
    else if(req.method==='tools/call'){

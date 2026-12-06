@@ -10,7 +10,7 @@ import {startServer} from './server.ts';
 import {rpc} from './rpc.ts';
 import {serveMCP} from './mcp.ts';
 import {privateFile} from './security.ts';
-import {installCodex,writeCodexProfile} from './connect.ts';
+import {installCodex,writeCodexProfile,codexBinary} from './connect.ts';
 import {lockServer} from './server-lock.ts';
 import {execFileSync} from 'node:child_process';
 import {serviceStatus,stopService} from './control.ts';
@@ -58,7 +58,7 @@ export async function main(){
    const root=command==='native-command'?b.project(p,str(v.project,'project',100)).root:v['project-root']??process.cwd();
    if(v.profile&&v.profile!=='codex-medium')str(v.reason,'reason',2000);
    const connected=installCodex(b,p,root,v.project,{profile:v.profile,reason:v.reason,rotate:v.rotate,localConfig:command==='connect-codex'}),name=command==='native-command'?'agent-bridge-'+connected.projectId.slice(0,8)+'-'+connected.clientProfile.replace('codex-',''):'agent-bridge',profile=writeCodexProfile(connected,{name});
-   if(command==='native-command'){let binary='';try{binary=execFileSync('/usr/bin/which',['codex'],{encoding:'utf8'}).trim();}catch{}if(!binary&&existsSync('/Applications/Codex.app/Contents/Resources/codex'))binary='/Applications/Codex.app/Contents/Resources/codex';invariant(binary,'CODEX_MISSING','Не найден Codex CLI');process.stdout.write([binary,'--no-daemon','--profile',profile.name,'-C',root].map(shellQuote).join(' ')+'\n');}
+   if(command==='native-command')process.stdout.write([codexBinary(),'--no-daemon','--profile',profile.name,'-C',root].map(shellQuote).join(' ')+'\n');
    else process.stdout.write(JSON.stringify({projectId:connected.projectId,config:connected.config,profile,stateDir:connected.stateDir,nativeProviderStarted:false},null,2)+'\n');return;
   }
   if(command==='approve'){const grant=b.approve(p,str(v.project,'project',100),str(v.task,'task',100));process.stdout.write(JSON.stringify({approved:true,taskId:grant.taskId,grantId:grant.id,expiresAt:grant.expiresAt})+'\n');return;}

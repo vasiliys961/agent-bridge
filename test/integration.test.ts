@@ -75,3 +75,13 @@ test('server.stop requires owner authentication; an ordinary actor cannot stop t
  const dir=mkdtempSync(join(tmpdir(),'bridge-server-auth-')),root=join(dir,'project');mkdirSync(root);const b=new Bridge(join(dir,'state')),token=readFileSync(join(dir,'state/owner.token'),'utf8'),owner=b.authenticate(token),p=b.registerProject(owner,{name:'server auth',root}),actor=b.issueActor(owner,{agent:'codex',projects:[p.id],scopes:['receive']});const server=await startServer(b);
  t.after(async()=>{await server.close();b.close();rmSync(dir,{recursive:true,force:true});});const response=await fetch(server.url+'/api/rpc',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+actor.token},body:JSON.stringify({method:'server.stop'})});assert.equal(response.status,403);assert.equal(server.server.listening,true);
 });
+
+test('CLI restart replaces only its own server and duplicate start is rejected',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'bridge-restart-')),children:ReturnType<typeof spawn>[]=[];
+ const launch=(command:string)=>{const c=spawn(process.execPath,['src/cli.ts',command,'--state-dir',dir],{cwd:new URL('..',import.meta.url),stdio:['ignore','pipe','pipe']});c.stdout!.resume();c.stderr!.resume();children.push(c);return c;};
+ t.after(async()=>{for(const c of children)if(c.exitCode===null&&c.signalCode===null){c.kill('SIGTERM');await once(c,'exit');}rmSync(dir,{recursive:true,force:true});});
+ const ready=async(c:ReturnType<typeof spawn>)=>{const end=Date.now()+5000;while(Date.now()<end){try{const info=JSON.parse(readFileSync(join(dir,'server.json'),'utf8'));if(info.pid===c.pid)return info;}catch{}await new Promise(r=>setTimeout(r,20));}throw new Error('Server not ready');};
+ const first=launch('start'),old=await ready(first),duplicate=launch('start');const [denied]=await once(duplicate,'exit');assert.equal(denied,1);assert.equal(JSON.parse(readFileSync(join(dir,'server.json'),'utf8')).pid,old.pid);
+ const replacement=launch('restart'),current=await ready(replacement);assert.notEqual(current.instance,old.instance);assert.notEqual(current.pid,old.pid);
+ const stop=launch('stop');const [stopped]=await once(stop,'exit');assert.equal(stopped,0);if(replacement.exitCode===null)await once(replacement,'exit');assert.equal(replacement.exitCode,0);
+});

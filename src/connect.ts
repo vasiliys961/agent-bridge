@@ -6,6 +6,13 @@ import {Bridge} from './core.ts';
 import {invariant} from './domain.ts';
 import type {Principal} from './domain.ts';
 import {digest,privateDir,privateFile} from './security.ts';
+import {execFileSync} from 'node:child_process';
+
+export function codexBinary(){
+ let path='';try{path=execFileSync('/usr/bin/which',['codex'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();}catch{}
+ const found=[path,'/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex','/Applications/Codex.app/Contents/Resources/codex','/opt/homebrew/bin/codex','/usr/local/bin/codex'].find(x=>x&&existsSync(x));
+ invariant(found,'CODEX_MISSING','Не найден установленный Codex CLI');return found;
+}
 
 export function installCodex(b:Bridge,owner:Principal,rootInput:string,projectId?:string,options:{profile?:string;rotate?:boolean;localConfig?:boolean;reason?:string}={}){
  invariant(owner.owner,'OWNER_REQUIRED','Подключение настраивает владелец');
