@@ -1,12 +1,14 @@
 # Agent Bridge
 
+**[Русская инструкция: запуск, задачи, проекты и остановка](README-RU.md)**
+
 Local, permission-controlled coordination for independent development agents. **Keep working in the native Codex/ChatGPT/Dots/Grok conversation.** The web interface is an optional control room for projects, approval, monitoring, memory and expense limits.
 
 **Real Codex over local MCP has been verified.** A native Codex session can create an owner-approved arithmetic/sort/echo task, compute it itself, receive the independently checked result and acknowledge it in that same session. Mock adapters remain explicitly labeled. Bridge does not launch extra models or use paid provider keys. No Relay or permanent worker is installed.
 
 ## Daily use on Mac
 
-Install the menu once with `npm run bridge -- install-desktop`. Open **Agent Bridge.app** on the Desktop to choose a project and native Codex chat, manage the optional control room, or stop tasks. Autostart is prepared but disabled. [Краткая инструкция на русском](docs/QUICKSTART-RU.md).
+Install the menu once with `npm run bridge -- install-desktop`. Open **Agent Bridge.app** on the Desktop to choose a project and native Codex chat, manage the optional control room, or stop tasks. Autostart is prepared but disabled. [Краткая инструкция на русском](README-RU.md).
 
 Text tasks use a native-session report with mandatory owner review. Bridge coordinates the existing chat; it does not provide an OS sandbox or automatically execute repository commands.
 
