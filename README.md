@@ -4,7 +4,11 @@
 
 Local, permission-controlled coordination for independent development agents. **Keep working in the native Codex/ChatGPT/Dots/Grok conversation.** The web interface is an optional control room for projects, approval, monitoring, memory and expense limits.
 
-**Real Codex over local MCP has been verified.** A native Codex session can create an owner-approved arithmetic/sort/echo task, compute it itself, receive the independently checked result and acknowledge it in that same session. Mock adapters remain explicitly labeled. Bridge does not launch extra models or use paid provider keys. No Relay or permanent worker is installed.
+**Real Codex over local MCP has been verified.** A native Codex session can create an owner-approved arithmetic/sort/echo task, compute it itself, receive the independently checked result and acknowledge it in that same session. Mock adapters remain explicitly labeled. The original MCP path does not launch extra models or use paid provider keys. No Relay or permanent worker is installed.
+
+## Owner-confirmed app-server MVP
+
+A finite execution inbox now connects an allowed synthetic Slack proposal to one owner button, a dedicated persisted Codex app-server chat and a durable result outbox. ChatGPT and Avdey are independent initiators; neither is a mandatory intermediary. Existing ChatGPT file authentication is isolated, API auth is rejected, and no daemon or Slack bot is installed. The adapter currently permits only bounded arithmetic/sort tasks. Native Slack return uses the initiating agent's existing permitted connector; the local process cannot access that connector or wake an inactive chat by itself. New real model/Slack tests await separate approval. See [scope, local tests and limitations](docs/APP-SERVER-PILOT.md).
 
 ## Native conversations in version 0.5
 

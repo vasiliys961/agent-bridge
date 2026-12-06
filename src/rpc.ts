@@ -4,10 +4,20 @@ import type {Principal,TestResult} from './domain.ts';
 import {runOnce} from './runner.ts';
 import {recommendRoute} from './router.ts';
 import {Consultations} from './consultations.ts';
+import type {CodexPeer} from './codex-protocol.ts';
+import {ExecutionInbox} from './execution-inbox.ts';
 import {projectContext} from './context.ts';
-export async function rpc(b:Bridge,p:Principal,method:string,raw:unknown={},signal?:AbortSignal):Promise<unknown>{
+export async function rpc(b:Bridge,p:Principal,method:string,raw:unknown={},signal?:AbortSignal,connectCodex?:(home:string,root:string)=>Promise<CodexPeer>):Promise<unknown>{
  const v=object(raw),project=()=>str(v.projectId,'projectId',100),task=()=>str(v.taskId,'taskId',100);
  switch(method){
+  case 'execution.prepare':return new ExecutionInbox(b).prepare(p,str(v.name,'name',100),str(v.root,'root',1000));
+  case 'execution.configure':return new ExecutionInbox(b).configure(p,project(),v);
+  case 'execution.propose':return new ExecutionInbox(b).propose(p,project(),v);
+  case 'execution.list':return new ExecutionInbox(b).list(p,project());
+  case 'execution.get':return new ExecutionInbox(b).get(p,project(),str(v.jobId,'jobId',100));
+  case 'execution.launch':return new ExecutionInbox(b).launch(p,project(),str(v.jobId,'jobId',100),str(v.expectedHash,'expectedHash',100),v.confirmed===true,connectCodex,signal);
+  case 'execution.return':return new ExecutionInbox(b).returnPlan(p,project(),str(v.jobId,'jobId',100));
+  case 'execution.receipt':return new ExecutionInbox(b).receipt(p,project(),str(v.jobId,'jobId',100),v);
   case 'status':return b.status(p);
   case 'consultation.configure':return new Consultations(b).configure(p,project(),v);
   case 'consultation.bind':return new Consultations(b).bind(p,project(),v);

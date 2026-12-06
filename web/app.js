@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 const profileNames={'codex-medium':'Codex Medium','codex-high':'Codex High','codex-xhigh':'Codex Extra High',chatgpt:'ChatGPT',dot:'Авдей / Dots','grok-high':'Grok 4.7 High',cursor:'Cursor Agent'};
 const stateNames={proposed:'Маршрут предложен',queued:'Разрешено',running:'Выполняется',uncertain:'Исход неизвестен',review:'На проверке',completed:'Завершено',failed:'Ошибка',cancelled:'Отменено',handed_off:'Передано'};
-const state={token:'',status:null,projectId:null,sessions:new Map(),tasks:[],memory:null,results:new Map(),view:'tasks',actor:null,draftId:crypto.randomUUID(),busy:new Set(),chatSessions:[]};
+const state={token:'',status:null,projectId:null,sessions:new Map(),tasks:[],jobs:[],memory:null,results:new Map(),view:'tasks',actor:null,draftId:crypto.randomUUID(),busy:new Set(),chatSessions:[]};
 let noticeTimer;
 function notice(text,error=false){const n=$('notification');n.textContent=text;n.classList.toggle('error',error);n.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>n.hidden=true,6500);}
 async function call(method,params={}){const res=await fetch('/api/rpc',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+state.token},body:JSON.stringify({method,params})});const data=await res.json();if(!data.ok)throw new Error(data.error.message);return data.result;}
@@ -23,7 +23,7 @@ async function refresh(){
  const project=state.status.projects.find(p=>p.id===state.projectId);$('workspace').hidden=!project;if(!project)return;
  $('project-title').textContent=project.name;$('project-subtitle').textContent='Локальный проект · самостоятельное разрешение для каждого запуска';
  if(!state.sessions.has(project.id)){const s=await call('session.register',{projectId:project.id,label:'Веб-интерфейс владельца'});state.sessions.set(project.id,s.id);}
- const [tasks,memory,chats]=await Promise.all([call('task.list',{projectId:project.id}),call('memory.get',{projectId:project.id}),call('session.list',{projectId:project.id})]);state.tasks=tasks;state.memory=memory;state.chatSessions=chats;
+ const [tasks,memory,chats,jobs]=await Promise.all([call('task.list',{projectId:project.id}),call('memory.get',{projectId:project.id}),call('session.list',{projectId:project.id}),call('execution.list',{projectId:project.id})]);state.jobs=jobs;state.tasks=tasks;state.memory=memory;state.chatSessions=chats;
  const attempts=state.status.attempts.filter(a=>a.projectId===project.id),today=new Date().toISOString().slice(0,10),daily=attempts.filter(a=>new Date(a.createdAt).toISOString().slice(0,10)===today);
  $('metric-completed').textContent=tasks.filter(t=>t.state==='completed').length;$('metric-runs').textContent=daily.length+' / '+project.policy.maxRunsPerDay;$('metric-cost').textContent=daily.some(a=>a.costMicros===null)?'не измерен':money(daily.reduce((s,a)=>s+(a.costMicros??0),0));
  $('create-task').disabled=state.status.stopped;
@@ -40,12 +40,15 @@ function renderTasks(){
   const card=el('article',undefined,'task-card');card.dataset.taskId=task.id;
   const header=el('div',undefined,'task-header'),title=el('div');title.append(el('h3',task.title));const badge=el('span',stateNames[task.state]??task.state,'state');if(task.state==='completed')badge.classList.add('success');if(task.state==='uncertain')badge.classList.add('warning');header.append(title,badge);card.append(header);
   card.append(el('p',(profileNames[task.profile]??task.profile)+(task.execution==='session'?' · родная сессия Codex · ':' · тестовый адаптер · ')+task.reason,'route'));if(task.context)card.append(el('p',task.context,'context'));
-  if(task.execution==='session'&&task.originPrincipal==='owner'&&['proposed','queued'].includes(task.state))card.append(el('p','Поручение сохранено в диспетчерской. Автоматическая отправка в родной чат пока не подключена.','context'));
+  const job=state.jobs.find(j=>j.taskId===task.id);
+  if(job)card.append(el('p','Slack · '+job.source.workspace+' / '+job.source.channel+' · автор '+job.source.author+' · ветка '+job.source.thread+' · '+job.state+' · возврат: '+job.delivery,'context'));
+  if(!job&&task.execution==='session'&&task.originPrincipal==='owner'&&['proposed','queued'].includes(task.state))card.append(el('p','Поручение сохранено в диспетчерской. Автоматическая отправка в родной чат пока не подключена.','context'));
   const result=state.results.get(task.id);if(result){const r=el('div',undefined,'result');r.append(el('div','РЕЗУЛЬТАТ · '+result.actualBackend+(result.simulation?' · тестовый адаптер':' · расход родного чата не измерен Bridge'),'result-label'),el('pre',typeof result.value==='string'?result.value:JSON.stringify(result.value,null,2)));card.append(r);}
   const actions=el('div',undefined,'task-actions'),params={projectId:state.projectId,taskId:task.id};
   const invoke=async(method,extra={})=>{await call(method,{...params,...extra});await refresh();};
   if(['proposed','failed'].includes(task.state)){
-   if(task.execution==='session'){const approve=action('Разрешить выполнение в чате Codex',async()=>{await invoke('task.approve');notice('Разрешение выдано. Codex может взять задачу в своём чате через MCP.');},'primary');approve.disabled=state.status.stopped;actions.append(approve);}
+   if(job){const run=action(state.busy.has(task.id)?'Codex выполняет…':'Подтвердить и запустить Codex',async()=>{if(state.busy.has(task.id))return;state.busy.add(task.id);renderTasks();try{await call('execution.launch',{projectId:state.projectId,jobId:job.id,expectedHash:job.taskHash,confirmed:true});notice('Результат проверен и готов для возврата инициатору.');}finally{state.busy.delete(task.id);await refresh();}},'primary');run.disabled=state.status.stopped||state.busy.has(task.id)||job.state!=='PENDING'||job.expiresAt<=Date.now();actions.append(run);card.append(el('p','Один ограниченный вызов Medium по подписке ChatGPT. Расход не измерен. Без команд и файловых изменений.','context'));}
+   else if(task.execution==='session'){const approve=action('Разрешить выполнение в чате Codex',async()=>{await invoke('task.approve');notice('Разрешение выдано. Codex может взять задачу в своём чате через MCP.');},'primary');approve.disabled=state.status.stopped;actions.append(approve);}
    else {
    const run=action(state.busy.has(task.id)?'Выполняется…':'Выполнить один раз',async()=>{
     if(state.busy.has(task.id))return;state.busy.add(task.id);renderTasks();const currentProject=state.projectId;const progress=setTimeout(()=>void safe(refresh),120);

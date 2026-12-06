@@ -1,7 +1,7 @@
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {once} from 'node:events';
-import {copyFileSync,existsSync,readFileSync,writeFileSync,unlinkSync} from 'node:fs';
+import {copyFileSync,existsSync,readFileSync,writeFileSync,unlinkSync,realpathSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {codexBinary} from './connect.ts';
@@ -24,21 +24,22 @@ function toml(v:any):string{if(Array.isArray(v))return '['+v.map(toml).join(',')
 
 /** Own finite stdio process; no daemon, socket listener, UI driving, model or auth mutation on connect. */
 export async function connectPilot(home:string,root:string,options:{executable?:string;authFile?:string;timeoutMs?:number}={}):Promise<CodexPeer>{
- privateDir(home);const config=join(home,'config.toml');
+ home=privateDir(home);const config=join(home,'config.toml');
  if(existsSync(config))invariant(readFileSync(config,'utf8').startsWith(marker),'CODEX_CONFIG','Чужая конфигурация app-server не перезаписана');
  writeFileSync(privateFile(config),marker+'\n'+Object.entries(pilotConfig).map(([k,v])=>k+'='+toml(v)).join('\n')+'\n');
  const auth=join(home,'auth.json'),source=resolve(options.authFile??join(process.env.CODEX_HOME??join(homedir(),'.codex'),'auth.json'));
- invariant(source!==resolve(auth)&&existsSync(source),'CODEX_LOGIN','Нужен существующий файловый вход ChatGPT; автоматический вход и API-ключи не подключаются');
- privateFile(auth);copyFileSync(source,auth);privateFile(auth);
+ invariant(existsSync(source)&&realpathSync(source)!==resolve(auth),'CODEX_LOGIN','Нужен существующий файловый вход ChatGPT; автоматический вход и API-ключи не подключаются');
+ try{privateFile(auth);copyFileSync(source,auth);privateFile(auth);}catch(e){if(existsSync(auth))unlinkSync(auth);throw e;}
  const env:NodeJS.ProcessEnv={};for(const key of ['PATH','HOME','USER','LOGNAME','SHELL','TMPDIR','LANG','LC_ALL','HTTPS_PROXY','HTTP_PROXY','ALL_PROXY','NO_PROXY','SSL_CERT_FILE','SSL_CERT_DIR'])if(process.env[key])env[key]=process.env[key];env.CODEX_HOME=home;
- const child=spawn(options.executable??codexBinary(),['--no-daemon','-C',root,'app-server','--listen','stdio://'],{env,stdio:['pipe','pipe','pipe']});child.stderr.resume();
+ let executable:string;try{executable=options.executable??codexBinary();}catch(e){unlinkSync(auth);throw e;}
+ const child=spawn(executable,['--no-daemon','-C',root,'app-server','--listen','stdio://'],{env,stdio:['pipe','pipe','pipe']});child.stderr.resume();
  const queue:CodexEvent[]=[],pending=new Map<number,{resolve:(v:any)=>void;reject:(e:Error)=>void;timer:NodeJS.Timeout}>(),watchers=new Set<()=>void>();let seq=0,closed=false,failed:Error|undefined;
  const wake=()=>{for(const fn of [...watchers])fn();};
  const fail=(error:Error)=>{failed=error;for(const p of pending.values()){clearTimeout(p.timer);p.reject(error);}pending.clear();wake();};
  const lines=createInterface({input:child.stdout});
  lines.on('line',line=>{
   if(Buffer.byteLength(line)>512*1024){fail(new BridgeError('CODEX_PROTOCOL','Слишком большое сообщение Codex'));child.kill('SIGTERM');return;}
-  let message:any;try{message=JSON.parse(line);}catch{fail(new BridgeError('CODEX_PROTOCOL','Неверный JSON app-server'));return;}
+  let message:any;try{message=JSON.parse(line);}catch{fail(new BridgeError('CODEX_PROTOCOL','Неверный JSON app-server'));child.kill('SIGTERM');return;}
   if(message.method){
    if(message.id!==undefined){child.stdin.write(JSON.stringify({id:message.id,error:{code:-32601,message:'Synthetic pilot does not grant tools, permissions, login or authentication changes'}})+'\n');queue.push({method:'bridge/blockedRequest',params:{method:message.method}});}
    else queue.push({method:message.method,params:message.params});

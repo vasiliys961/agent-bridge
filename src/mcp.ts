@@ -6,10 +6,12 @@ import type {Principal} from './domain.ts';
 import {readPublicProposals,publicResult} from './github.ts';
 import {recommendRoute} from './router.ts';
 import {projectContext} from './context.ts';
+import {ExecutionInbox} from './execution-inbox.ts';
 import {Consultations} from './consultations.ts';
 
 const fields={projectId:{type:'string',description:'Project id; may be omitted when a default project was installed.'}};
 const tools=[
+ {name:'bridge_codex_job',description:'Propose a bounded synthetic Codex app-server job from an owner-allowed Slack observation, or collect this initiating chat’s result/return plan. Owner launches once from the existing dashboard. No execution approval through MCP. No polling daemon. Return plans use the existing permitted Slack connector once; platform checks still apply. Observation and delivery evidence are native-host-reported.',inputSchema:{type:'object',properties:{...fields,action:{enum:['propose','status','return','receipt']},jobId:{type:'string'},source:{type:'object'},operation:{enum:['sum','sort']},input:{type:'array',items:{type:'integer'},maxItems:100},workspace:{type:'string'},channel:{type:'string'},thread:{type:'string'},message:{type:'string'},text:{type:'string'}},required:['action'],additionalProperties:false}},
  {name:'bridge_consult',description:'Natural-language request to consult Codex, ChatGPT or Avdey. Uses only owner-preauthorized read-only categories. No manual IDs, GitHub or terminal needed. Returns a native-host dispatch plan if connected; unavailable endpoints are honestly blocked.',inputSchema:{type:'object',properties:{...fields,to:{enum:['codex','chatgpt','dot']},category:{enum:['architecture','research','code-review','coordination']},message:{type:'string'},context:{type:'string'},messageId:{type:'string'},parentId:{type:'string'}},required:['message'],additionalProperties:false}},
  {name:'bridge_dispatch_consultation',description:'Begin one bounded native-host delivery. Follow the returned existing host-tool plan. No blind resend if UNKNOWN. Never fabricate an unavailable host tool or wake-up.',inputSchema:{type:'object',properties:{...fields,consultationId:{type:'string'}},required:['consultationId'],additionalProperties:false}},
  {name:'bridge_consultation',description:'Read this initiating chat’s durable consultation status. Does not poll or wake models.',inputSchema:{type:'object',properties:{...fields,consultationId:{type:'string'}},required:['consultationId'],additionalProperties:false}},
@@ -70,7 +72,8 @@ export async function serveMCP(b:Bridge,bootstrap:Principal,defaultProject?:stri
      }
      const p=client().principal;b.assertCredential(p);
      let value:unknown;
-     if(name==='bridge_consult')value=consultations.create(p,project(),args);
+     if(name==='bridge_codex_job'){const inbox=new ExecutionInbox(b),pid=project();if(args.action==='propose')value=inbox.propose(p,pid,args);else if(args.action==='status')value=inbox.get(p,pid,str(args.jobId,'jobId',100));else if(args.action==='return')value=inbox.returnPlan(p,pid,str(args.jobId,'jobId',100));else if(args.action==='receipt')value=inbox.receipt(p,pid,str(args.jobId,'jobId',100),args);else throw new BridgeError('METHOD','Unknown job action');}
+     else if(name==='bridge_consult')value=consultations.create(p,project(),args);
      else if(name==='bridge_consultation')value=consultations.status(p,project(),str(args.consultationId,'consultationId',100));
      else if(name==='bridge_dispatch_consultation')value=consultations.begin(p,project(),str(args.consultationId,'consultationId',100));
      else if(name==='bridge_confirm_dispatch')value=consultations.receipt(p,project(),str(args.consultationId,'consultationId',100),args);
